@@ -222,10 +222,10 @@ export const RackElevation: React.FC<RackElevationProps> = ({
   const loadBodegaData = async () => {
     try {
       setLoadingBodega(true);
-      const { data, error } = await supabase
+       const { data, error } = await supabase
         .from('equipos')
         .select('*, proveedor_compra:proveedores!proveedor_compra_id(*), proveedor_instalacion:proveedores!proveedor_instalacion_id(*), marca_rel:marcas(*), modelo_rel:modelos(*)')
-        .or('rack_id.is.null,estado_ciclo_vida.neq.instalado')
+        .in('estado_ciclo_vida', ['en_bodega', 'retirado_pendiente_bodega'])
         .order('created_at', { ascending: false });
 
       if (error) throw error;

@@ -2,12 +2,19 @@ import React, { useState } from 'react';
 import { Trash2, AlertTriangle, AlertCircle, X, ShieldAlert } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
+export interface DeleteItemInfo {
+  id: string;
+  itemType: 'camara' | 'equipo' | 'punto_red';
+  itemCode: string;
+}
+
 interface DeleteConfirmModalProps {
   isOpen: boolean;
   onClose: () => void;
-  itemType: 'camara' | 'equipo' | 'punto_red';
-  itemId: string;
-  itemCode: string;
+  itemType?: 'camara' | 'equipo' | 'punto_red';
+  itemId?: string;
+  itemCode?: string;
+  bulkItems?: DeleteItemInfo[];
   onSuccess: () => void;
 }
 
@@ -17,6 +24,7 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
   itemType,
   itemId,
   itemCode,
+  bulkItems,
   onSuccess,
 }) => {
   const [typedCode, setTypedCode] = useState('');
@@ -25,27 +33,46 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
 
   if (!isOpen) return null;
 
-  const isMatch = typedCode.trim() === itemCode.trim();
+  const isBulk = Boolean(bulkItems && bulkItems.length > 1);
+  const effectiveItems: DeleteItemInfo[] = bulkItems && bulkItems.length > 0
+    ? bulkItems
+    : itemId && itemCode && itemType
+    ? [{ id: itemId, itemCode, itemType }]
+    : [];
+
+  const requiredConfirmation = isBulk
+    ? 'ELIMINAR'
+    : (effectiveItems[0]?.itemCode || itemCode || '');
+
+  const isMatch = typedCode.trim() === requiredConfirmation.trim();
 
   const handleDelete = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isMatch) return;
+    if (!isMatch || effectiveItems.length === 0) return;
 
     try {
       setLoading(true);
       setErrorMsg(null);
 
-      const table = itemType === 'camara' 
-        ? 'camaras' 
-        : itemType === 'punto_red'
-        ? 'puntos_red'
-        : 'equipos';
-      const { error } = await supabase
-        .from(table)
-        .delete()
-        .eq('id', itemId);
+      const camaraIds = effectiveItems.filter(i => i.itemType === 'camara').map(i => i.id);
+      const equipoIds = effectiveItems.filter(i => i.itemType === 'equipo').map(i => i.id);
+      const puntoIds = effectiveItems.filter(i => i.itemType === 'punto_red').map(i => i.id);
 
-      if (error) throw error;
+      const promises = [];
+      if (camaraIds.length > 0) {
+        promises.push(supabase.from('camaras').delete().in('id', camaraIds));
+      }
+      if (equipoIds.length > 0) {
+        promises.push(supabase.from('equipos').delete().in('id', equipoIds));
+      }
+      if (puntoIds.length > 0) {
+        promises.push(supabase.from('puntos_red').delete().in('id', puntoIds));
+      }
+
+      const results = await Promise.all(promises);
+      for (const res of results) {
+        if (res.error) throw res.error;
+      }
 
       onSuccess();
       onClose();
@@ -67,7 +94,11 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
         <div className="p-4 border-b border-red-200 bg-red-50 flex items-center justify-between">
           <div className="flex items-center gap-2 text-red-900 font-bold">
             <ShieldAlert className="w-5 h-5 text-red-600" />
-            <span className="text-sm">Eliminar Registro Definitivamente</span>
+            <span className="text-sm">
+              {isBulk 
+                ? `Eliminar ${effectiveItems.length} Registros Definitivamente` 
+                : 'Eliminar Registro Definitivamente'}
+            </span>
           </div>
           <button 
             type="button" 
@@ -86,8 +117,20 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
               <span>Acción Irreversible · Supresión Permanente</span>
             </div>
             <p className="text-[11px] text-red-900 leading-relaxed font-sans">
-              Esta acción <strong>BORRA el registro por completo de la base de datos</strong> (operación DELETE física en tabla <code className="bg-red-100 px-1 py-0.5 rounded font-mono text-[10px]">{itemType === 'camara' ? 'camaras' : 'equipos'}</code>).
+              Esta acción <strong>BORRA {isBulk ? `los ${effectiveItems.length} registros seleccionados` : 'el registro por completo'} de la base de datos</strong>.
             </p>
+            {isBulk && (
+              <div className="max-h-24 overflow-y-auto bg-white/70 p-1.5 rounded border border-red-200 text-[10px] space-y-0.5 font-mono">
+                {effectiveItems.slice(0, 8).map(item => (
+                  <div key={item.id} className="text-slate-700 truncate">
+                    • <span className="font-bold text-red-800">{item.itemCode}</span> ({item.itemType})
+                  </div>
+                ))}
+                {effectiveItems.length > 8 && (
+                  <div className="text-slate-500 italic">... y {effectiveItems.length - 8} más</div>
+                )}
+              </div>
+            )}
             <p className="text-[11px] text-red-900 leading-relaxed font-sans">
               Úsela <strong>únicamente para registros de prueba, duplicados accidentales o errores de digitación</strong> que nunca debieron existir.
             </p>
@@ -105,14 +148,22 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
 
           <div>
             <label className="block text-[11px] text-slate-800 font-bold mb-1.5">
-              Para confirmar, escriba el código exacto del dispositivo (<span className="text-red-700 select-all font-mono">{itemCode}</span>):
+              {isBulk ? (
+                <>
+                  Para confirmar la eliminación masiva, escriba exactamente <span className="text-red-700 select-all font-mono">ELIMINAR</span>:
+                </>
+              ) : (
+                <>
+                  Para confirmar, escriba el código exacto del dispositivo (<span className="text-red-700 select-all font-mono">{requiredConfirmation}</span>):
+                </>
+              )}
             </label>
             <input
               type="text"
               autoFocus
               value={typedCode}
               onChange={(e) => setTypedCode(e.target.value)}
-              placeholder={`Escriba "${itemCode}" aquí`}
+              placeholder={`Escriba "${requiredConfirmation}" aquí`}
               className="w-full px-3 py-2 border-2 border-slate-300 focus:border-red-600 focus:ring-1 focus:ring-red-600 rounded bg-white text-xs font-bold text-slate-900"
             />
           </div>

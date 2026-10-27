@@ -53,6 +53,9 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
   const [loading, setLoading] = useState<boolean>(true);
   const [enlaces, setEnlaces] = useState<EnlaceTroncalVista[]>([]);
   const [switches, setSwitches] = useState<TopologiaSwitchVista[]>([]);
+  const [aps, setAps] = useState<any[]>([]);
+  const [filtroAps, setFiltroAps] = useState<'todos' | 'conectados' | 'desconectados' | 'ninguno'>('todos');
+  const [showBuildingGroups, setShowBuildingGroups] = useState<boolean>(true);
   const [equiposMap, setEquiposMap] = useState<Record<string, { id: string; rack_id: string | null; ip_gestion: string | null; vlan: number | null }>>({});
 
   // Filter states for Enlaces
@@ -78,14 +81,16 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
     }, 3500);
   };
 
-  // Load topology data from Supabase views
+  // Load topology data from Supabase views & APs
   const loadTopologyData = async () => {
     try {
       setLoading(true);
       const [
         { data: enlacesData, error: enlacesErr },
         { data: switchesData, error: switchesErr },
-        { data: rawEquipos, error: eqErr }
+        { data: rawEquipos, error: eqErr },
+        { data: apsData, error: apsErr },
+        { data: apPositions, error: apPosErr }
       ] = await Promise.all([
         supabase
           .from('v_enlaces_troncales')
@@ -99,14 +104,49 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
         supabase
           .from('equipos')
           .select('id, rack_id, ip_gestion, vlan')
-          .eq('tipo', 'switch')
+          .eq('tipo', 'switch'),
+        supabase
+          .from('v_topologia_aps')
+          .select('*')
+          .order('ap_codigo', { ascending: true }),
+        supabase
+          .from('puntos_red')
+          .select('id, posicion_x, posicion_y')
+          .eq('tipo_punto', 'wifi_ap')
       ]);
 
       if (enlacesErr) throw enlacesErr;
       if (switchesErr) throw switchesErr;
+      if (apsErr) console.warn('Advertencia al consultar puntos_red wifi_ap:', apsErr);
+
+      const loadedSwitches = (switchesData as TopologiaSwitchVista[]) || [];
+      const swMap = new Map(loadedSwitches.map(s => [s.id, s]));
 
       setEnlaces((enlacesData as EnlaceTroncalVista[]) || []);
-      setSwitches((switchesData as TopologiaSwitchVista[]) || []);
+      setSwitches(loadedSwitches);
+
+      const posMap = new Map((apPositions || []).map((p: any) => [p.id, p]));
+
+      // Process APs with resolved building & switch information and saved coordinates
+      const processedAps = (apsData || []).map((ap: any) => {
+        const pos = posMap.get(ap.ap_id);
+        return {
+          id: ap.ap_id,
+          codigo: ap.ap_codigo,
+          tipo_punto: 'wifi_ap',
+          switch_id: ap.switch_id,
+          puerto_numero: ap.puerto_numero,
+          piso_id: ap.piso_id,
+          direccion_ip: ap.direccion_ip,
+          posicion_x: pos?.posicion_x ?? null,
+          posicion_y: pos?.posicion_y ?? null,
+          pisoNombre: ap.piso_nombre || '',
+          edificioNombre: ap.edificio_nombre || 'Sin Edificio',
+          switchCodigo: ap.switch_codigo || ''
+        };
+      });
+
+      setAps(processedAps);
 
       if (rawEquipos) {
         const eMap: Record<string, { id: string; rack_id: string | null; ip_gestion: string | null; vlan: number | null }> = {};
@@ -346,6 +386,20 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
     setTipoFilter('all');
   };
 
+  // Filtro de APs para la topología
+  const apsFiltrados = useMemo(() => {
+    if (filtroAps === 'ninguno') {
+      return [];
+    }
+    if (filtroAps === 'conectados') {
+      return aps.filter(ap => ap.switch_id !== null && ap.switch_id !== undefined);
+    }
+    if (filtroAps === 'desconectados') {
+      return aps.filter(ap => !ap.switch_id);
+    }
+    return aps; // 'todos'
+  }, [aps, filtroAps]);
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
       {/* Toast Alert */}
@@ -412,6 +466,11 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
         <TopologyDiagram
           switches={switches}
           enlaces={enlaces}
+          aps={apsFiltrados}
+          filtroAps={filtroAps}
+          setFiltroAps={setFiltroAps}
+          showBuildingGroups={showBuildingGroups}
+          setShowBuildingGroups={setShowBuildingGroups}
           selectedEnlaceIdFromList={selectedEnlaceForDiagram}
           onClearSelectedEnlaceFromList={() => setSelectedEnlaceForDiagram(null)}
           onDisconnectEnlace={(enlace) => setDisconnectModal(enlace)}
