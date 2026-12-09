@@ -253,6 +253,7 @@ export default function App() {
         {currentView === 'camara' && (
           selectedCamera ? (
             <CameraDetail
+              key={selectedCamera.id}
               camera={selectedCamera}
               onBack={() => setCurrentView('inventario')}
               onNavigateToMaintenance={handleNavigateToMaintenance}
@@ -473,6 +474,17 @@ export default function App() {
                 handleNavigateToRackById(rackId);
               } else {
                 handleNavigateToPorts(switchId);
+              }
+            }}
+            onOpenApFicha={async (apId) => {
+              try {
+                const { data } = await supabase.from('puntos_red').select('*').eq('id', apId).single();
+                if (data) {
+                  setSelectedPoint(data);
+                  setCurrentView('punto_red_detalle');
+                }
+              } catch (err) {
+                console.error('Error opening AP point detail:', err);
               }
             }}
           />

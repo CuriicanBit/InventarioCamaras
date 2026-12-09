@@ -97,6 +97,11 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
   const [editSwitchPoeMap, setEditSwitchPoeMap] = useState<Record<number, boolean | null>>({});
   const [occupiedPpPorts, setOccupiedPpPorts] = useState<{ [port: number]: string }>({});
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [conexionLogicaId, setConexionLogicaId] = useState<string | null>(null);
+
+  const isValidUuid = (val?: string | null): boolean =>
+    Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
 
   // Load switch ports (RJ45 only, excluding SFP) and PoE when editing switch_id
   useEffect(() => {
@@ -146,15 +151,19 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
     }
     const loadPpOccupancy = async () => {
       try {
+        let camsQuery = supabase
+          .from('camaras')
+          .select('id, codigo, puerto_patch')
+          .eq('patch_panel_id', editFormData.patch_panel_id);
+        if (isValidUuid(currentCam.id)) {
+          camsQuery = camsQuery.neq('id', currentCam.id);
+        }
+
         const [
           { data: cams },
           { data: puntos },
         ] = await Promise.all([
-          supabase
-            .from('camaras')
-            .select('id, codigo, puerto_patch')
-            .eq('patch_panel_id', editFormData.patch_panel_id)
-            .neq('id', currentCam.id),
+          camsQuery,
           supabase
             .from('puntos_red')
             .select('id, codigo, puerto_patch')
@@ -181,17 +190,65 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
   const [deleteConfirmModalOpen, setDeleteConfirmModalOpen] = useState(false);
 
   // Load camera linked entities and hierarchy
-  const loadCameraRelations = async () => {
+  const loadCameraRelations = async (targetCam: Camara = camera) => {
     try {
-      // Refresh current camera record
-      const { data: refreshedCam } = await supabase
-        .from('camaras')
-        .select('*')
-        .eq('id', camera.id)
-        .single();
-      
-      const activeCam = refreshedCam || camera;
-      setCurrentCam(activeCam);
+      let refreshedCam: Camara | null = null;
+      let resolvedClId: string | null = null;
+
+      // 1. Buscar registro real en tabla camaras por ID (si es UUID válido)
+      if (isValidUuid(targetCam.id)) {
+        const { data: byId } = await supabase
+          .from('camaras')
+          .select('*')
+          .eq('id', targetCam.id)
+          .maybeSingle();
+        if (byId) refreshedCam = byId;
+      }
+
+      // 2. Si no existe con ese ID (ej. vino como conexion_logica_id desde Mapeo de Puertos), buscar en conexiones_logicas
+      if (!refreshedCam && isValidUuid(targetCam.id)) {
+        const { data: clRow } = await supabase
+          .from('conexiones_logicas')
+          .select('id, dispositivo_id, dispositivo_codigo')
+          .eq('id', targetCam.id)
+          .maybeSingle();
+
+        if (clRow) {
+          resolvedClId = clRow.id;
+          if (clRow.dispositivo_id && isValidUuid(clRow.dispositivo_id)) {
+            const { data: byClDev } = await supabase
+              .from('camaras')
+              .select('*')
+              .eq('id', clRow.dispositivo_id)
+              .maybeSingle();
+            if (byClDev) refreshedCam = byClDev;
+          }
+          if (!refreshedCam && clRow.dispositivo_codigo?.trim()) {
+            const { data: byClCode } = await supabase
+              .from('camaras')
+              .select('*')
+              .ilike('codigo', clRow.dispositivo_codigo.trim())
+              .maybeSingle();
+            if (byClCode) refreshedCam = byClCode;
+          }
+        }
+      }
+
+      // 3. Fallback por código de cámara si aún no se encontró
+      if (!refreshedCam && targetCam.codigo?.trim()) {
+        const { data: byCode } = await supabase
+          .from('camaras')
+          .select('*')
+          .ilike('codigo', targetCam.codigo.trim())
+          .maybeSingle();
+        if (byCode) refreshedCam = byCode;
+      }
+
+      if (resolvedClId) {
+        setConexionLogicaId(resolvedClId);
+      }
+
+      const activeCam = refreshedCam || targetCam;
 
       // Parallel fetch related tables
       const [
@@ -210,12 +267,14 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
         { data: racksData },
         { data: eqData }
       ] = await Promise.all([
-        activeCam.rack_id ? supabase.from('racks').select('*').eq('id', activeCam.rack_id).single() : Promise.resolve({ data: null }),
-        activeCam.patch_panel_id ? supabase.from('equipos').select('*').eq('id', activeCam.patch_panel_id).single() : Promise.resolve({ data: null }),
-        activeCam.switch_id ? supabase.from('equipos').select('*').eq('id', activeCam.switch_id).single() : Promise.resolve({ data: null }),
-        activeCam.nvr_id ? supabase.from('equipos').select('*').eq('id', activeCam.nvr_id).single() : Promise.resolve({ data: null }),
+        activeCam.rack_id ? supabase.from('racks').select('*').eq('id', activeCam.rack_id).maybeSingle() : Promise.resolve({ data: null }),
+        activeCam.patch_panel_id ? supabase.from('equipos').select('*').eq('id', activeCam.patch_panel_id).maybeSingle() : Promise.resolve({ data: null }),
+        activeCam.switch_id ? supabase.from('equipos').select('*').eq('id', activeCam.switch_id).maybeSingle() : Promise.resolve({ data: null }),
+        activeCam.nvr_id ? supabase.from('equipos').select('*').eq('id', activeCam.nvr_id).maybeSingle() : Promise.resolve({ data: null }),
         supabase.from('proveedores').select('*'),
-        supabase.from('historial_mantenimiento').select('*').eq('entidad_id', activeCam.id).order('fecha', { ascending: false }),
+        isValidUuid(activeCam.id)
+          ? supabase.from('historial_mantenimiento').select('*').eq('entidad_id', activeCam.id).order('fecha', { ascending: false })
+          : Promise.resolve({ data: [] }),
         supabase.from('marcas').select('*').order('nombre'),
         supabase.from('modelos').select('*').order('nombre'),
         supabase.from('pisos').select('*').order('nombre'),
@@ -225,6 +284,11 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
         supabase.from('racks').select('*').order('codigo'),
         supabase.from('equipos').select('*').order('codigo'),
       ]);
+
+      const enrichedCam: Camara = (!activeCam.piso_id && rData?.piso_id)
+        ? { ...activeCam, piso_id: rData.piso_id }
+        : activeCam;
+      setCurrentCam(enrichedCam);
 
       if (rData) setRack(rData);
       if (ppData) setPatchPanel(ppData);
@@ -242,11 +306,11 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
       setAllRacks(racksData || []);
       setAllEquipos(eqData || []);
 
-      if (activeCam.proveedor_compra_id) {
-        setProvCompra(provs.find(p => p.id === activeCam.proveedor_compra_id) || null);
+      if (enrichedCam.proveedor_compra_id) {
+        setProvCompra(provs.find(p => p.id === enrichedCam.proveedor_compra_id) || null);
       }
-      if (activeCam.proveedor_instalacion_id) {
-        setProvInst(provs.find(p => p.id === activeCam.proveedor_instalacion_id) || null);
+      if (enrichedCam.proveedor_instalacion_id) {
+        setProvInst(provs.find(p => p.id === enrichedCam.proveedor_instalacion_id) || null);
       }
 
       setHistorial(hData || []);
@@ -256,7 +320,9 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
   };
 
   useEffect(() => {
-    loadCameraRelations();
+    setCurrentCam(camera);
+    setConexionLogicaId(null);
+    loadCameraRelations(camera);
   }, [camera.id]);
 
   // Helper to format floor hierarchy name
@@ -268,6 +334,7 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
   };
 
   const openEditModal = () => {
+    setSaveError(null);
     const rawType = (currentCam.tipo_camara || currentCam.tipo_dispositivo || 'domo') as any;
     setEditFormData({
       codigo: currentCam.codigo,
@@ -281,7 +348,7 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
       direccion_mac: currentCam.direccion_mac || '',
       direccion_ip: currentCam.direccion_ip || '',
       ubicacion_especifica: currentCam.ubicacion_especifica || '',
-      piso_id: currentCam.piso_id,
+      piso_id: currentCam.piso_id || rack?.piso_id || '',
       rack_id: currentCam.rack_id || null,
       patch_panel_id: currentCam.patch_panel_id || null,
       switch_id: currentCam.switch_id || null,
@@ -389,6 +456,69 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
     if (e) e.preventDefault();
     try {
       setSaving(true);
+      setSaveError(null);
+
+      // 0. Resolver el ID real de la cámara en tabla `camaras` (por si llegó con ID sintético o de conexion_logica)
+      let targetCamId: string | null = null;
+      let resolvedClId: string | null = conexionLogicaId;
+
+      if (isValidUuid(currentCam.id)) {
+        const { data: existingById } = await supabase
+          .from('camaras')
+          .select('id')
+          .eq('id', currentCam.id)
+          .maybeSingle();
+        if (existingById?.id) {
+          targetCamId = existingById.id;
+        } else {
+          const { data: clRow } = await supabase
+            .from('conexiones_logicas')
+            .select('id, dispositivo_id, dispositivo_codigo')
+            .eq('id', currentCam.id)
+            .maybeSingle();
+          if (clRow) {
+            resolvedClId = clRow.id;
+            if (clRow.dispositivo_id && isValidUuid(clRow.dispositivo_id)) {
+              const { data: byClDev } = await supabase
+                .from('camaras')
+                .select('id')
+                .eq('id', clRow.dispositivo_id)
+                .maybeSingle();
+              if (byClDev?.id) targetCamId = byClDev.id;
+            }
+          }
+        }
+      }
+
+      if (!targetCamId && currentCam.codigo?.trim()) {
+        const { data: existingByCode } = await supabase
+          .from('camaras')
+          .select('id')
+          .ilike('codigo', currentCam.codigo.trim())
+          .maybeSingle();
+        if (existingByCode?.id) {
+          targetCamId = existingByCode.id;
+        }
+      }
+
+      const finalCodigo = editFormData.codigo?.trim() || currentCam.codigo;
+
+      // Verificar código duplicado contra otras cámaras
+      if (finalCodigo) {
+        let dupQuery = supabase
+          .from('camaras')
+          .select('id, codigo')
+          .ilike('codigo', finalCodigo);
+        if (targetCamId && isValidUuid(targetCamId)) {
+          dupQuery = dupQuery.neq('id', targetCamId);
+        }
+        const { data: dupCam } = await dupQuery.maybeSingle();
+        if (dupCam) {
+          setSaveError(`Ya existe otra cámara registrada con el código "${dupCam.codigo}". Por favor ingresa un código único.`);
+          setSaving(false);
+          return;
+        }
+      }
 
       const tCam = editFormData.tipo_camara || 'domo';
       const isPtz = tCam === 'ptz';
@@ -405,17 +535,18 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
       // 1. Validar puerto de Patch Panel no ocupado
       if (editFormData.patch_panel_id && editFormData.puerto_patch) {
         const portNum = Number(editFormData.puerto_patch);
-        // Validar contra otras cámaras en ese patch panel
-        const { data: occCam } = await supabase
+        let occCamQuery = supabase
           .from('camaras')
           .select('id, codigo')
           .eq('patch_panel_id', editFormData.patch_panel_id)
-          .eq('puerto_patch', portNum)
-          .neq('id', currentCam.id)
-          .maybeSingle();
+          .eq('puerto_patch', portNum);
+        if (targetCamId && isValidUuid(targetCamId)) {
+          occCamQuery = occCamQuery.neq('id', targetCamId);
+        }
+        const { data: occCam } = await occCamQuery.maybeSingle();
 
         if (occCam) {
-          alert(`Error de validación: El puerto ${portNum} del Patch Panel ya está ocupado por la cámara "${occCam.codigo}". Por favor selecciona un puerto libre.`);
+          setSaveError(`El puerto ${portNum} del Patch Panel ya está ocupado por la cámara "${occCam.codigo}". Por favor selecciona un puerto libre.`);
           setSaving(false);
           return;
         }
@@ -429,7 +560,7 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
           .maybeSingle();
 
         if (occPunto) {
-          alert(`Error de validación: El puerto ${portNum} del Patch Panel ya está ocupado por el punto de red "${occPunto.codigo}". Por favor selecciona un puerto libre.`);
+          setSaveError(`El puerto ${portNum} del Patch Panel ya está ocupado por el punto de red "${occPunto.codigo}". Por favor selecciona un puerto libre.`);
           setSaving(false);
           return;
         }
@@ -443,18 +574,24 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
 
         // Validar en puertos de switch cargados
         const matchedSwPort = editSwitchPorts.find(p => p.numero_puerto === pNum);
-        if (matchedSwPort?.ocupado_por_codigo && matchedSwPort.ocupado_por_codigo !== currentCam.codigo) {
-          alert(`Error de validación: El puerto ${cleanSwitchPort} del Switch ya está ocupado por "${matchedSwPort.ocupado_por_codigo}" (${matchedSwPort.ocupado_por_tipo === 'camara' ? 'Cámara' : 'Punto de red'}). Por favor selecciona un puerto libre.`);
+        if (
+          matchedSwPort?.ocupado_por_codigo &&
+          matchedSwPort.ocupado_por_codigo.trim().toLowerCase() !== currentCam.codigo?.trim().toLowerCase()
+        ) {
+          setSaveError(`El puerto ${cleanSwitchPort} del Switch ya está ocupado por "${matchedSwPort.ocupado_por_codigo}" (${matchedSwPort.ocupado_por_tipo === 'camara' ? 'Cámara' : 'Punto de red'}). Por favor selecciona un puerto libre.`);
           setSaving(false);
           return;
         }
 
         // Validar directamente en base de datos contra otras cámaras
-        const { data: swCams } = await supabase
+        let swCamsQuery = supabase
           .from('camaras')
           .select('id, codigo, puerto_switch')
-          .eq('switch_id', editFormData.switch_id)
-          .neq('id', currentCam.id);
+          .eq('switch_id', editFormData.switch_id);
+        if (targetCamId && isValidUuid(targetCamId)) {
+          swCamsQuery = swCamsQuery.neq('id', targetCamId);
+        }
+        const { data: swCams } = await swCamsQuery;
 
         const conflictingCam = (swCams || []).find(c => {
           if (!c.puerto_switch) return false;
@@ -463,15 +600,15 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
         });
 
         if (conflictingCam) {
-          alert(`Error de validación: El puerto ${cleanSwitchPort} del Switch ya está ocupado por la cámara "${conflictingCam.codigo}". Por favor selecciona un puerto libre.`);
+          setSaveError(`El puerto ${cleanSwitchPort} del Switch ya está ocupado por la cámara "${conflictingCam.codigo}". Por favor selecciona un puerto libre.`);
           setSaving(false);
           return;
         }
       }
 
       const payload: any = {
-        codigo: editFormData.codigo?.trim() || currentCam.codigo,
-        piso_id: editFormData.piso_id || currentCam.piso_id,
+        codigo: finalCodigo,
+        piso_id: editFormData.piso_id || currentCam.piso_id || null,
         rack_id: editFormData.rack_id || null,
         patch_panel_id: editFormData.patch_panel_id || null,
         switch_id: editFormData.switch_id || null,
@@ -508,24 +645,73 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
         alimentacion: editFormData.alimentacion ? editFormData.alimentacion : null,
       };
 
-      const { data, error } = await supabase
-        .from('camaras')
-        .update(payload)
-        .eq('id', currentCam.id)
-        .select()
-        .single();
+      let savedCam: Camara | null = null;
 
-      if (error) throw error;
+      if (targetCamId) {
+        const { data, error } = await supabase
+          .from('camaras')
+          .update(payload)
+          .eq('id', targetCamId)
+          .select()
+          .maybeSingle();
 
-      setCurrentCam(data);
+        if (error) throw error;
+        if (!data) {
+          throw new Error('No se encontró la cámara en la base de datos o no se pudo actualizar (0 filas modificadas).');
+        }
+        savedCam = data;
+      } else {
+        // Si la cámara provenía únicamente de conexiones_logicas / mapeo de puertos sin ficha física en `camaras`, crearla ahora
+        const insertPayload = {
+          ...payload,
+          estado_ciclo_vida: currentCam.estado_ciclo_vida || 'instalado',
+        };
+        const { data, error } = await supabase
+          .from('camaras')
+          .insert([insertPayload])
+          .select()
+          .single();
+
+        if (error) throw error;
+        savedCam = data;
+      }
+
+      // Sincronizar conexiones_logicas si existía conexión lógica asociada o si cambió el código
+      if (savedCam) {
+        try {
+          if (resolvedClId) {
+            await supabase
+              .from('conexiones_logicas')
+              .update({
+                dispositivo_id: savedCam.id,
+                dispositivo_codigo: savedCam.codigo,
+              })
+              .eq('id', resolvedClId);
+          }
+          if (currentCam.codigo && (currentCam.codigo !== savedCam.codigo || !targetCamId)) {
+            await supabase
+              .from('conexiones_logicas')
+              .update({
+                dispositivo_id: savedCam.id,
+                dispositivo_codigo: savedCam.codigo,
+              })
+              .eq('dispositivo_tipo', 'camara')
+              .ilike('dispositivo_codigo', currentCam.codigo.trim());
+          }
+        } catch (syncErr) {
+          console.warn('No se pudo sincronizar conexiones_logicas:', syncErr);
+        }
+      }
+
+      setCurrentCam(savedCam!);
       setIsEditing(false);
-      loadCameraRelations();
-      if (onCameraUpdated) {
-        onCameraUpdated(data);
+      await loadCameraRelations(savedCam!);
+      if (onCameraUpdated && savedCam) {
+        onCameraUpdated(savedCam);
       }
     } catch (err: any) {
       console.error('Error saving camera:', err);
-      alert('Error al guardar datos de la cámara: ' + (err.message || String(err)));
+      setSaveError('Error al guardar datos de la cámara: ' + (err.message || String(err)));
     } finally {
       setSaving(false);
     }
@@ -536,11 +722,17 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
   };
 
   // Filtered racks and equipments for the modal selectors
-  const modalRacks = allRacks.filter(r => !editFormData.piso_id || r.piso_id === editFormData.piso_id);
+  const modalRacks = allRacks.filter(r => !editFormData.piso_id || r.piso_id === editFormData.piso_id || r.id === editFormData.rack_id);
   const selectedRackId = editFormData.rack_id;
-  const rackPatchPanels = allEquipos.filter(e => e.tipo === 'patch_panel' && (!selectedRackId || e.rack_id === selectedRackId));
-  const rackSwitches = allEquipos.filter(e => e.tipo === 'switch' && (!selectedRackId || e.rack_id === selectedRackId));
-  const rackNvrs = allEquipos.filter(e => e.tipo === 'nvr' && (!selectedRackId || e.rack_id === selectedRackId));
+  const rackPatchPanels = allEquipos.filter(
+    e => e.tipo === 'patch_panel' && (!selectedRackId || e.rack_id === selectedRackId || e.id === editFormData.patch_panel_id)
+  );
+  const rackSwitches = allEquipos.filter(
+    e => e.tipo === 'switch' && (!selectedRackId || e.rack_id === selectedRackId || e.id === editFormData.switch_id)
+  );
+  const rackNvrs = allEquipos.filter(
+    e => e.tipo === 'nvr' && (!selectedRackId || e.rack_id === selectedRackId || e.id === editFormData.nvr_id)
+  );
 
   // Current floor name for display
   const currentPiso = pisos.find(p => p.id === currentCam.piso_id);
@@ -1876,11 +2068,28 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
                 </div>
               </div>
 
+              {saveError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-800 text-xs flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span className="flex-1 font-sans">{saveError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setSaveError(null)}
+                    className="text-rose-500 hover:text-rose-800 font-bold"
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
+
               {/* Botones de acción */}
               <div className="pt-3 border-t border-slate-200 flex justify-end gap-2 sticky bottom-0 bg-white py-2">
                 <button
                   type="button"
-                  onClick={() => setIsEditing(false)}
+                  onClick={() => {
+                    setSaveError(null);
+                    setIsEditing(false);
+                  }}
                   className="px-4 py-1.5 text-xs font-medium border border-slate-300 rounded hover:bg-slate-50 text-slate-700"
                 >
                   Cancelar

@@ -94,7 +94,7 @@ interface TopologyDiagramProps {
   setFiltroAps: (valor: 'todos' | 'conectados' | 'desconectados' | 'ninguno') => void;
   showBuildingGroups: boolean;
   setShowBuildingGroups: React.Dispatch<React.SetStateAction<boolean>> | ((val: boolean | ((prev: boolean) => boolean)) => void);
-  showBuildingGroups: boolean;
+  onOpenApFicha?: (apId: string) => void;
 }
 
 // Hierarchical ranks
@@ -183,7 +183,8 @@ const DiagramInner: React.FC<TopologyDiagramProps> = ({
   onDisconnectEnlace,
   onOpenSwitchFicha,
   onSwitchRoleUpdated,
-  onNavigateToListadoWithEnlace
+  onNavigateToListadoWithEnlace,
+  onOpenApFicha
 }) => {
   const reactFlowInstance = useReactFlow();
   const flowWrapperRef = useRef<HTMLDivElement>(null);
@@ -627,54 +628,55 @@ const DiagramInner: React.FC<TopologyDiagramProps> = ({
         });
       });
 
-      // 8. Calcular el área / bounding box de cada edificio a partir de sus switches y APs conectados
-      const buildingBounds = new Map<string, { minX: number; maxX: number; minY: number; maxY: number }>();
+      // 8. Calcular el área / bounding box de los switches de cada edificio
+      const buildingSwitchesBounds = new Map<string, { minX: number; maxX: number; maxY: number }>();
 
       swList.forEach((sw) => {
         const bKey = normalizeBuildingName(sw.edificio);
         if (bKey && resultMap.has(sw.id)) {
           const pos = resultMap.get(sw.id)!;
-          const cur = buildingBounds.get(bKey.toLowerCase()) || {
+          const k = bKey.toLowerCase();
+          const cur = buildingSwitchesBounds.get(k) || {
             minX: Infinity,
             maxX: -Infinity,
-            minY: Infinity,
             maxY: -Infinity
           };
           cur.minX = Math.min(cur.minX, pos.x);
           cur.maxX = Math.max(cur.maxX, pos.x + SWITCH_WIDTH);
-          cur.minY = Math.min(cur.minY, pos.y);
           cur.maxY = Math.max(cur.maxY, pos.y + SWITCH_HEIGHT);
-          buildingBounds.set(bKey.toLowerCase(), cur);
+          buildingSwitchesBounds.set(k, cur);
         }
       });
 
-      apList.forEach((ap) => {
-        if (ap.switch_id && resultMap.has(ap.id)) {
-          const bKey = normalizeBuildingName(ap.edificioNombre);
+      // Incluir también APs ya conectados a los switches del edificio en caso de extenderse más abajo
+      apsBySwitch.forEach((switchAps, swId) => {
+        const sw = swList.find((s) => s.id === swId);
+        if (sw) {
+          const bKey = normalizeBuildingName(sw.edificio);
           if (bKey) {
-            const pos = resultMap.get(ap.id)!;
-            const cur = buildingBounds.get(bKey.toLowerCase()) || {
-              minX: Infinity,
-              maxX: -Infinity,
-              minY: Infinity,
-              maxY: -Infinity
-            };
-            cur.minX = Math.min(cur.minX, pos.x);
-            cur.maxX = Math.max(cur.maxX, pos.x + AP_WIDTH);
-            cur.minY = Math.min(cur.minY, pos.y);
-            cur.maxY = Math.max(cur.maxY, pos.y + AP_HEIGHT);
-            buildingBounds.set(bKey.toLowerCase(), cur);
+            const k = bKey.toLowerCase();
+            const cur = buildingSwitchesBounds.get(k);
+            if (cur) {
+              switchAps.forEach((ap) => {
+                const apPos = resultMap.get(ap.id);
+                if (apPos) {
+                  cur.minX = Math.min(cur.minX, apPos.x);
+                  cur.maxX = Math.max(cur.maxX, apPos.x + AP_WIDTH);
+                  cur.maxY = Math.max(cur.maxY, apPos.y + AP_HEIGHT);
+                }
+              });
+            }
           }
         }
       });
 
-      // 9. Agrupar APs desconectados por edificio y separar los que no tienen edificio asignado
+      // 9. Agrupar APs desconectados por edificioNombre y separar los que no tienen edificio asignado
       const disconnectedByBuilding = new Map<string, TopologiaApVista[]>();
       const unassignedAps: TopologiaApVista[] = [];
 
       disconnectedAps.forEach((ap) => {
         const bKey = normalizeBuildingName(ap.edificioNombre);
-        if (!bKey) {
+        if (!bKey || bKey.toLowerCase() === 'sin edificio' || bKey.toLowerCase() === 'sin asignar') {
           unassignedAps.push(ap);
         } else {
           const list = disconnectedByBuilding.get(bKey) || [];
@@ -683,23 +685,23 @@ const DiagramInner: React.FC<TopologyDiagramProps> = ({
         }
       });
 
-      // 10. Posicionar APs desconectados de cada edificio justo debajo del grupo de switches de ese mismo edificio
+      // 10. Posicionar APs desconectados de cada edificio a 80px debajo del grupo de switches de ese mismo edificio
       disconnectedByBuilding.forEach((bAps, bKey) => {
-        const bounds = buildingBounds.get(bKey.toLowerCase());
+        const bounds = buildingSwitchesBounds.get(bKey.toLowerCase());
         const count = bAps.length;
         const totalApsWidth = count * AP_WIDTH + (count - 1) * AP_GAP_X;
 
         if (bounds && bounds.maxY > -Infinity) {
-          // Edificio con switches: colocar fila horizontal centrada justo debajo de sus switches (+50px)
+          // Edificio con switches: colocar fila horizontal centrada a 80px debajo de los switches/APs existentes (maxY + 80px)
           const buildingCenterX = (bounds.minX + bounds.maxX) / 2;
           const startX = Math.round(buildingCenterX - totalApsWidth / 2);
-          const apY = Math.round(bounds.maxY + 50);
+          const apY = Math.round(bounds.maxY + 80);
 
           bAps.forEach((ap, idx) => {
             const apX = Math.round(startX + idx * (AP_WIDTH + AP_GAP_X));
             resultMap.set(ap.id, { x: apX, y: apY });
 
-            // Expandir los límites del edificio para que computeBuildingGroups englobe tanto switches como APs
+            // Actualizar límites para el cálculo de los recuadros de edificio
             bounds.minX = Math.min(bounds.minX, apX);
             bounds.maxX = Math.max(bounds.maxX, apX + AP_WIDTH);
             bounds.maxY = Math.max(bounds.maxY, apY + AP_HEIGHT);
@@ -709,7 +711,7 @@ const DiagramInner: React.FC<TopologyDiagramProps> = ({
             if (apY + AP_HEIGHT > maxY) maxY = apY + AP_HEIGHT;
           });
         } else {
-          // Edificio sin switches en el lienzo actual: colocar ordenadamente debajo de la topología principal
+          // Edificio sin switches en el lienzo actual: colocar ordenadamente debajo de la topología general
           const topologyCenterX = (minX + maxX) / 2;
           const startX = Math.round(topologyCenterX - totalApsWidth / 2);
           const apY = Math.round(maxY + 120);
@@ -725,7 +727,7 @@ const DiagramInner: React.FC<TopologyDiagramProps> = ({
         }
       });
 
-      // 11. Posicionar APs desconectados sin edificio en la zona lateral derecha de "Pendientes"
+      // 11. Posicionar APs desconectados sin edificio en la zona lateral derecha de "Sin Asignar" / "Pendientes"
       if (unassignedAps.length > 0) {
         const disconnectStartX = maxX + 220;
         const disconnectStartY = Math.max(100, minY);
@@ -1958,6 +1960,19 @@ const DiagramInner: React.FC<TopologyDiagramProps> = ({
                     Este AP está registrado pero no tiene switch asignado (nodo flotante).
                   </div>
                 )}
+              </div>
+
+              {/* Botón Abrir Ficha / Editar AP */}
+              <div className="pt-2 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => onOpenApFicha?.(selectedApObj.id)}
+                  className="w-full py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold font-mono text-xs transition-colors shadow-2xs flex items-center justify-center gap-2 cursor-pointer"
+                  title="Abrir ficha técnica o editar detalles del Access Point"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  <span>Abrir Ficha / Editar AP</span>
+                </button>
               </div>
             </div>
           )}

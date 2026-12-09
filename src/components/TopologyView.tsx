@@ -22,7 +22,8 @@ import {
   Calendar,
   Unlink,
   CheckCircle2,
-  ChevronRight
+  ChevronRight,
+  Wifi
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { 
@@ -38,12 +39,14 @@ interface TopologyViewProps {
   onNavigateToRack?: (rackId: string) => void;
   onNavigateToPorts?: (equipmentId: string) => void;
   onOpenSwitchFicha?: (switchId: string, rackId?: string | null) => void;
+  onOpenApFicha?: (apId: string) => void;
 }
 
 export const TopologyView: React.FC<TopologyViewProps> = ({
   onNavigateToRack,
   onNavigateToPorts,
-  onOpenSwitchFicha
+  onOpenSwitchFicha,
+  onOpenApFicha
 }) => {
   // View selector: 'listado' | 'esquema'
   const [viewMode, setViewMode] = useState<'listado' | 'esquema'>('listado');
@@ -72,6 +75,7 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
   const [disconnectModal, setDisconnectModal] = useState<EnlaceTroncalVista | null>(null);
   const [disconnecting, setDisconnecting] = useState<boolean>(false);
   const [selectedSwitchDetail, setSelectedSwitchDetail] = useState<TopologiaSwitchVista | null>(null);
+  const [selectedApDetail, setSelectedApDetail] = useState<any | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -372,6 +376,18 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
     }
   };
 
+  // Open AP ficha / edit handler
+  const handleOpenApFicha = (apId: string) => {
+    if (onOpenApFicha) {
+      onOpenApFicha(apId);
+    } else {
+      const foundAp = aps.find((a) => a.id === apId);
+      if (foundAp) {
+        setSelectedApDetail(foundAp);
+      }
+    }
+  };
+
   const hasActiveFilters = Boolean(
     searchFilter || 
     roleFilter !== 'all' || 
@@ -475,6 +491,7 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
           onClearSelectedEnlaceFromList={() => setSelectedEnlaceForDiagram(null)}
           onDisconnectEnlace={(enlace) => setDisconnectModal(enlace)}
           onOpenSwitchFicha={(swObj) => handleOpenFicha(swObj)}
+          onOpenApFicha={handleOpenApFicha}
           onSwitchRoleUpdated={() => {
             loadTopologyData();
             showToast('Rol de red actualizado exitosamente');
@@ -1227,6 +1244,112 @@ export const TopologyView: React.FC<TopologyViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedSwitchDetail(null)}
+                  className="px-3.5 py-1.5 border border-slate-300 text-slate-700 hover:bg-slate-50 rounded text-xs font-semibold cursor-pointer ml-auto"
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: FICHA DE ACCESS POINT (AP) */}
+      {selectedApDetail && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-lg w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150 font-mono text-xs">
+            <div className="p-4 bg-emerald-50/80 border-b border-emerald-200 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Wifi className="w-4 h-4 text-emerald-600" />
+                <span className="font-bold text-slate-900 text-sm">
+                  Ficha Técnica · Access Point {selectedApDetail.codigo}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedApDetail(null)}
+                className="text-slate-400 hover:text-slate-700 text-sm font-bold cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="grid grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-lg border border-slate-200 text-xs">
+                <div>
+                  <span className="text-[10px] text-slate-500 uppercase block">Código AP</span>
+                  <span className="font-bold text-slate-900 text-sm">{selectedApDetail.codigo}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 uppercase block">Tipo de Punto</span>
+                  <span className="inline-flex items-center gap-1 font-semibold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded text-[11px] mt-0.5">
+                    <Wifi className="w-3 h-3 text-emerald-600" />
+                    Punto de Acceso Wi-Fi
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 uppercase block">Dirección IP</span>
+                  <span className="font-semibold text-slate-800">
+                    {selectedApDetail.direccion_ip || 'Sin IP asignada'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 uppercase block">Edificio</span>
+                  <span className="font-semibold text-slate-800">
+                    {selectedApDetail.edificioNombre || 'Sin Edificio'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 uppercase block">Piso / Sector</span>
+                  <span className="font-semibold text-slate-800">
+                    {selectedApDetail.pisoNombre || '—'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 uppercase block">Switch Conectado</span>
+                  <span className="font-bold text-blue-700">
+                    {selectedApDetail.switchCodigo || (selectedApDetail.switch_id ? `Switch ${selectedApDetail.switch_id.slice(0, 8)}` : 'Desconectado')}
+                  </span>
+                </div>
+                {selectedApDetail.puerto_numero && (
+                  <div>
+                    <span className="text-[10px] text-slate-500 uppercase block">Puerto Switch</span>
+                    <span className="font-semibold text-slate-800">
+                      Puerto #{selectedApDetail.puerto_numero}
+                    </span>
+                  </div>
+                )}
+                <div className="col-span-2">
+                  <span className="text-[10px] text-slate-500 uppercase block">Coordenadas del Esquema</span>
+                  <span className="font-mono text-slate-600 text-[11px]">
+                    {selectedApDetail.posicion_x !== null && selectedApDetail.posicion_y !== null
+                      ? `X: ${Math.round(selectedApDetail.posicion_x)}px · Y: ${Math.round(selectedApDetail.posicion_y)}px`
+                      : 'Posición calculada automáticamente'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Action buttons */}
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 flex-wrap">
+                <div className="flex items-center gap-2">
+                  {selectedApDetail.switch_id && onNavigateToPorts && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onNavigateToPorts(selectedApDetail.switch_id);
+                        setSelectedApDetail(null);
+                      }}
+                      className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Server className="w-3.5 h-3.5" />
+                      <span>Ver Switch en Puertos</span>
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedApDetail(null)}
                   className="px-3.5 py-1.5 border border-slate-300 text-slate-700 hover:bg-slate-50 rounded text-xs font-semibold cursor-pointer ml-auto"
                 >
                   Cerrar

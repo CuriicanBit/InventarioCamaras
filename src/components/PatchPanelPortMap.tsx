@@ -349,7 +349,8 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
         { data: vlansData },
         { data: rosetasData },
         { data: realCamarasData },
-        { data: realPuntosData }
+        { data: realPuntosData },
+        { data: activeConexionesData }
       ] = await Promise.all([
         supabase.from('equipos').select('*, marca_rel:marcas(*), modelo_rel:modelos(*)').eq('rack_id', currentRack.id),
         supabase.from('v_mapeo_puertos_completo').select('*'),
@@ -359,11 +360,14 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
         supabase.from('vlans').select('*').order('numero'),
         supabase.from('rosetas').select('*'),
         supabase.from('camaras').select('*, marca_rel:marcas(*), modelo_rel:modelos(*)'),
-        supabase.from('puntos_red').select('*')
+        supabase.from('puntos_red').select('*'),
+        supabase.from('conexiones_logicas').select('id, dispositivo_id, dispositivo_codigo, dispositivo_tipo').eq('estado', 'activa')
       ]);
 
       const loadedEquipos = eqData || [];
       const loadedMapeo: MapeoPuertoCompleto[] = (mapeoData as MapeoPuertoCompleto[]) || [];
+      const activeConexiones = activeConexionesData || [];
+      const conexionById = new Map(activeConexiones.map((cl: any) => [cl.id, cl]));
       setEquipos(loadedEquipos);
       setMapeoPuertos(loadedMapeo);
       setVlansList(vlansData || []);
@@ -374,27 +378,34 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
       const synthCamaras: Camara[] = loadedMapeo
         .filter(m => m.dispositivo_tipo === 'camara' && m.dispositivo_codigo)
         .map(m => {
-          const matchReal = realCams.find(c => c.codigo === m.dispositivo_codigo);
+          const clMatch: any = m.conexion_logica_id ? conexionById.get(m.conexion_logica_id) : null;
+          const cleanMCode = m.dispositivo_codigo?.trim().toLowerCase();
+          const matchReal =
+            (clMatch?.dispositivo_id ? realCams.find(c => c.id === clMatch.dispositivo_id) : undefined) ||
+            realCams.find(c => c.codigo?.trim().toLowerCase() === cleanMCode);
+
           return {
-            id: matchReal?.id || m.conexion_logica_id || m.dispositivo_codigo!,
-            rack_id: currentRack.id,
-            codigo: m.dispositivo_codigo!,
-            estado: (m.dispositivo_estado as any) || 'operativa',
-            ubicacion_especifica: m.roseta_ubicacion || null,
-            puerto_switch: String(m.switch_puerto_numero),
-            switch_id: loadedEquipos.find(e => e.codigo === m.switch_codigo)?.id || null,
-            patch_panel_id: loadedEquipos.find(e => e.codigo === m.patch_panel_codigo)?.id || null,
-            puerto_patch: m.patch_panel_puerto_numero,
+            ...(matchReal || {}),
+            id: matchReal?.id || clMatch?.dispositivo_id || m.conexion_logica_id || m.dispositivo_codigo!,
+            rack_id: matchReal?.rack_id || currentRack.id,
+            piso_id: matchReal?.piso_id || currentRack.piso_id || null,
+            codigo: matchReal?.codigo || m.dispositivo_codigo!,
+            estado: matchReal?.estado || (m.dispositivo_estado as any) || 'operativa',
+            ubicacion_especifica: matchReal?.ubicacion_especifica || m.roseta_ubicacion || null,
+            puerto_switch: m.switch_puerto_numero ? String(m.switch_puerto_numero) : (matchReal?.puerto_switch ?? null),
+            switch_id: loadedEquipos.find(e => e.codigo === m.switch_codigo)?.id || matchReal?.switch_id || null,
+            patch_panel_id: loadedEquipos.find(e => e.codigo === m.patch_panel_codigo)?.id || matchReal?.patch_panel_id || null,
+            puerto_patch: m.patch_panel_puerto_numero ?? matchReal?.puerto_patch ?? null,
             marca: matchReal?.marca || null,
             modelo: matchReal?.modelo || null,
             direccion_ip: matchReal?.direccion_ip || null,
             direccion_mac: matchReal?.direccion_mac || null,
-            created_at: new Date().toISOString()
+            created_at: matchReal?.created_at || new Date().toISOString()
           } as unknown as Camara;
         });
       // Incluir cámaras no asignadas para el modal/listas
       realCams.forEach(rc => {
-        if (!synthCamaras.some(sc => sc.id === rc.id || sc.codigo === rc.codigo)) {
+        if (!synthCamaras.some(sc => sc.id === rc.id || sc.codigo?.trim().toLowerCase() === rc.codigo?.trim().toLowerCase())) {
           synthCamaras.push(rc);
         }
       });
@@ -404,24 +415,32 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
       const synthPuntos: PuntoRed[] = loadedMapeo
         .filter(m => m.dispositivo_tipo && m.dispositivo_tipo !== 'camara' && m.dispositivo_codigo)
         .map(m => {
-          const matchReal = realPtos.find(p => p.codigo === m.dispositivo_codigo);
+          const clMatch: any = m.conexion_logica_id ? conexionById.get(m.conexion_logica_id) : null;
+          const cleanMCode = m.dispositivo_codigo?.trim().toLowerCase();
+          const matchReal =
+            (clMatch?.dispositivo_id ? realPtos.find(p => p.id === clMatch.dispositivo_id) : undefined) ||
+            realPtos.find(p => p.codigo?.trim().toLowerCase() === cleanMCode);
+
           return {
-            id: matchReal?.id || m.conexion_logica_id || m.dispositivo_codigo!,
-            codigo: m.dispositivo_codigo!,
-            tipo_punto: m.dispositivo_tipo === 'access_point' ? 'wifi_ap' : 'datos_funcionario',
-            ubicacion_especifica: m.roseta_ubicacion || null,
-            puerto_switch_id: m.puerto_switch_id,
-            switch_id: loadedEquipos.find(e => e.codigo === m.switch_codigo)?.id || null,
-            patch_panel_id: loadedEquipos.find(e => e.codigo === m.patch_panel_codigo)?.id || null,
-            puerto_patch: m.patch_panel_puerto_numero,
-            categoria_cable: 'cat6',
+            ...(matchReal || {}),
+            id: matchReal?.id || clMatch?.dispositivo_id || m.conexion_logica_id || m.dispositivo_codigo!,
+            codigo: matchReal?.codigo || m.dispositivo_codigo!,
+            piso_id: matchReal?.piso_id || currentRack.piso_id || null,
+            rack_id: matchReal?.rack_id || currentRack.id,
+            tipo_punto: matchReal?.tipo_punto || (m.dispositivo_tipo === 'access_point' ? 'wifi_ap' : 'datos_funcionario'),
+            ubicacion_especifica: matchReal?.ubicacion_especifica || m.roseta_ubicacion || null,
+            puerto_switch_id: matchReal?.puerto_switch_id || m.puerto_switch_id,
+            switch_id: loadedEquipos.find(e => e.codigo === m.switch_codigo)?.id || matchReal?.switch_id || null,
+            patch_panel_id: loadedEquipos.find(e => e.codigo === m.patch_panel_codigo)?.id || matchReal?.patch_panel_id || null,
+            puerto_patch: m.patch_panel_puerto_numero ?? matchReal?.puerto_patch ?? null,
+            categoria_cable: matchReal?.categoria_cable || 'cat6',
             direccion_ip: matchReal?.direccion_ip || null,
             direccion_mac: matchReal?.direccion_mac || null,
-            created_at: new Date().toISOString()
+            created_at: matchReal?.created_at || new Date().toISOString()
           } as unknown as PuntoRed;
         });
       realPtos.forEach(rp => {
-        if (!synthPuntos.some(sp => sp.id === rp.id || sp.codigo === rp.codigo)) {
+        if (!synthPuntos.some(sp => sp.id === rp.id || sp.codigo?.trim().toLowerCase() === rp.codigo?.trim().toLowerCase())) {
           synthPuntos.push(rp);
         }
       });
@@ -688,8 +707,9 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
         const isEnlaceVacio = m.estado_visual_puerto === 'enlace_vacio';
         const isOcupado = m.estado_visual_puerto === 'ocupado_con_dispositivo';
 
-        const matchingCam = camaras.find(c => c.codigo === m.dispositivo_codigo);
-        const matchingPunto = puntosRed.find(p => p.codigo === m.dispositivo_codigo);
+        const cleanDevCode = m.dispositivo_codigo?.trim().toLowerCase();
+        const matchingCam = cleanDevCode ? camaras.find(c => c.codigo?.trim().toLowerCase() === cleanDevCode) : undefined;
+        const matchingPunto = cleanDevCode ? puntosRed.find(p => p.codigo?.trim().toLowerCase() === cleanDevCode) : undefined;
 
         const entity: PortEntity = {
           tipo: isEnlaceVacio ? 'enlace_vacio' : (m.dispositivo_tipo || 'dispositivo'),
