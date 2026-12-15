@@ -500,6 +500,22 @@ export const FieldRegistrationForm: React.FC<FieldRegistrationFormProps> = ({
     setPosicionY(Math.round(clickY * 10) / 10);
   };
 
+  // Move camera pin on floor plan with keyboard arrow keys
+  const handleFloorPlanKeyDown = (e: React.KeyboardEvent<SVGSVGElement>) => {
+    const step = e.shiftKey ? 5 : 0.5;
+    let dx = 0;
+    let dy = 0;
+    if (e.key === 'ArrowLeft') dx = -step;
+    else if (e.key === 'ArrowRight') dx = step;
+    else if (e.key === 'ArrowUp') dy = -step;
+    else if (e.key === 'ArrowDown') dy = step;
+    else return;
+
+    e.preventDefault();
+    setPosicionX(prev => Math.round(Math.max(2, Math.min(98, prev + dx)) * 10) / 10);
+    setPosicionY(prev => Math.round(Math.max(2, Math.min(98, prev + dy)) * 10) / 10);
+  };
+
   // Upload or replace floor plan image for selected piso
   const handleUploadPisoPlan = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1741,7 +1757,7 @@ export const FieldRegistrationForm: React.FC<FieldRegistrationFormProps> = ({
 
             <div className="flex items-center justify-between text-xs font-mono">
               <span className="text-slate-600">
-                Visor Interactivo: <span className="text-blue-700 font-semibold">Haga clic sobre el plano para fijar coordenadas de la cámara</span>
+                Visor Interactivo: <span className="text-blue-700 font-semibold">Haga clic o use las flechas del teclado para ubicar (Shift + flecha = paso mayor)</span>
               </span>
               <span className="text-slate-500 font-bold bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
                 Posición: X={posicionX}%, Y={posicionY}%
@@ -1760,8 +1776,12 @@ export const FieldRegistrationForm: React.FC<FieldRegistrationFormProps> = ({
             return (
               <svg 
                 viewBox="0 0 400 220" 
-                className="w-full h-56 select-none"
+                tabIndex={0}
+                role="application"
+                aria-label="Plano interactivo para posicionar la cámara con clic o flechas del teclado"
+                className="w-full h-56 select-none rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
                 onClick={handleFloorPlanClick}
+                onKeyDown={handleFloorPlanKeyDown}
               >
                 <defs>
                   <pattern id="gridForm" width="20" height="20" patternUnits="userSpaceOnUse">

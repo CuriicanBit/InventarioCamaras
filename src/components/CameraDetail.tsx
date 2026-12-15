@@ -424,6 +424,30 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
     }));
   };
 
+  const handleFloorPlanKeyDown = (e: React.KeyboardEvent<SVGSVGElement>) => {
+    const step = e.shiftKey ? 5 : 0.5;
+    let dx = 0;
+    let dy = 0;
+    if (e.key === 'ArrowLeft') dx = -step;
+    else if (e.key === 'ArrowRight') dx = step;
+    else if (e.key === 'ArrowUp') dy = -step;
+    else if (e.key === 'ArrowDown') dy = step;
+    else return;
+
+    e.preventDefault();
+    setEditFormData(prev => {
+      const currentX = prev.posicion_x ?? currentCam.posicion_x ?? 50;
+      const currentY = prev.posicion_y ?? currentCam.posicion_y ?? 50;
+      const nextX = Math.round(Math.max(2, Math.min(98, currentX + dx)) * 10) / 10;
+      const nextY = Math.round(Math.max(2, Math.min(98, currentY + dy)) * 10) / 10;
+      return {
+        ...prev,
+        posicion_x: nextX,
+        posicion_y: nextY,
+      };
+    });
+  };
+
   const [uploadingPlan, setUploadingPlan] = useState(false);
 
   const handleUploadPisoPlanEdit = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -721,8 +745,8 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
     window.print();
   };
 
-  // Filtered racks and equipments for the modal selectors
-  const modalRacks = allRacks.filter(r => !editFormData.piso_id || r.piso_id === editFormData.piso_id || r.id === editFormData.rack_id);
+  // Allow selecting any rack across floors/buildings (e.g., perimeter/outdoor cameras)
+  const modalRacks = allRacks;
   const selectedRackId = editFormData.rack_id;
   const rackPatchPanels = allEquipos.filter(
     e => e.tipo === 'patch_panel' && (!selectedRackId || e.rack_id === selectedRackId || e.id === editFormData.patch_panel_id)
@@ -1617,7 +1641,7 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
                     <select
                       required
                       value={editFormData.piso_id || ''}
-                      onChange={(e) => setEditFormData({ ...editFormData, piso_id: e.target.value, rack_id: null })}
+                      onChange={(e) => setEditFormData({ ...editFormData, piso_id: e.target.value })}
                       className="w-full px-3 py-1.5 border border-slate-300 rounded bg-white"
                     >
                       <option value="" disabled>Seleccione piso...</option>
@@ -1641,12 +1665,20 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
                       className="w-full px-3 py-1.5 border border-slate-300 rounded bg-white"
                     >
                       <option value="">(Sin rack asignado)</option>
-                      {modalRacks.map(r => (
-                        <option key={r.id} value={r.id}>
-                          {r.codigo} {r.ubicacion_especifica ? `— ${r.ubicacion_especifica}` : ''}
-                        </option>
-                      ))}
+                      {modalRacks.map(r => {
+                        const rPiso = pisos.find(p => p.id === r.piso_id);
+                        const rEdif = rPiso ? edificios.find(e => e.id === rPiso.edificio_id) : null;
+                        const locParts = [rEdif?.nombre, rPiso?.nombre].filter(Boolean).join(' / ');
+                        return (
+                          <option key={r.id} value={r.id}>
+                            {r.codigo}{locParts ? ` — ${locParts}` : ''}{r.ubicacion_especifica ? ` [${r.ubicacion_especifica}]` : ''}
+                          </option>
+                        );
+                      })}
                     </select>
+                    <p className="text-[10px] text-slate-500 mt-1">
+                      Puede seleccionar cualquier rack aunque esté en otro piso o edificio (ej. cámaras exteriores o PTZ).
+                    </p>
                   </div>
                 </div>
 
@@ -1871,15 +1903,19 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
                 })()}
 
                 <p className="text-[10px] text-slate-500 font-sans">
-                  Haga clic sobre cualquier zona del plano para reubicar inmediatamente el pin y cono de cobertura de la cámara.
+                  Haga clic sobre el plano para ubicar el pin, o enfóquelo y use las flechas del teclado para ajustarlo (Shift + flecha para pasos mayores).
                 </p>
 
                 {/* SVG Interactive Plan */}
                 <div className="bg-[#f8fafc] border-2 border-slate-300 rounded-lg p-2 relative overflow-hidden shadow-inner cursor-crosshair">
                   <svg 
                     viewBox="0 0 400 220" 
-                    className="w-full h-52 select-none"
+                    tabIndex={0}
+                    role="application"
+                    aria-label="Plano interactivo para posicionar la cámara con clic o flechas del teclado"
+                    className="w-full h-52 select-none rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
                     onClick={handleFloorPlanClick}
+                    onKeyDown={handleFloorPlanKeyDown}
                   >
                     <defs>
                       <pattern id="gridEditModal" width="20" height="20" patternUnits="userSpaceOnUse">
