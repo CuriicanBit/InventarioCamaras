@@ -1474,6 +1474,86 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
     }
   };
 
+  // Helper para asegurar el vínculo físico tramo_horizontal entre puerto del Patch Panel y la Roseta
+  const ensureHorizontalLink = async (
+    patchPanelId: string,
+    patchPort: number,
+    rosetaId: string,
+    knownPpPortId?: string | null
+  ): Promise<string | null> => {
+    try {
+      let ppPortId = knownPpPortId || null;
+
+      if (!ppPortId) {
+        const { data: existingPpPort } = await supabase
+          .from('puertos_patch_panel')
+          .select('id')
+          .eq('patch_panel_id', patchPanelId)
+          .eq('numero_puerto', patchPort)
+          .maybeSingle();
+
+        if (existingPpPort?.id) {
+          ppPortId = existingPpPort.id;
+        } else {
+          const { data: newPpPort } = await supabase
+            .from('puertos_patch_panel')
+            .insert({ patch_panel_id: patchPanelId, numero_puerto: patchPort, estado_manual: 'ok' })
+            .select('id')
+            .single();
+          if (newPpPort?.id) ppPortId = newPpPort.id;
+        }
+      }
+
+      if (!ppPortId) return null;
+
+      const { data: activeTh } = await supabase
+        .from('tramo_horizontal')
+        .select('id, roseta_id')
+        .eq('puerto_patch_panel_id', ppPortId)
+        .eq('estado', 'activo')
+        .maybeSingle();
+
+      if (activeTh?.roseta_id === rosetaId) {
+        return activeTh.id;
+      }
+
+      if (activeTh?.id) {
+        await supabase
+          .from('tramo_horizontal')
+          .update({ estado: 'inactivo' })
+          .eq('id', activeTh.id);
+      }
+
+      // También desactivar cualquier tramo_horizontal activo previo con la misma roseta (constraint idx_tramo_h_roseta_activo)
+      await supabase
+        .from('tramo_horizontal')
+        .update({ estado: 'inactivo' })
+        .eq('roseta_id', rosetaId)
+        .eq('estado', 'activo');
+
+      const { data: newTh, error: thErr } = await supabase
+        .from('tramo_horizontal')
+        .insert({
+          puerto_patch_panel_id: ppPortId,
+          roseta_id: rosetaId,
+          estado: 'activo',
+          estado_verificacion: 'sin_verificar'
+        })
+        .select('id')
+        .single();
+
+      if (thErr) {
+        console.error('Error insertando tramo_horizontal:', thErr);
+        return null;
+      }
+
+      return newTh?.id || null;
+    } catch (err) {
+      console.error('Exception in ensureHorizontalLink:', err);
+      return null;
+    }
+  };
+
   // Resolver ID de la Roseta en la base de datos a partir de puerto/equipo o dispositivo
   const resolveRosetaId = async (
     targetEquipo: Equipo,
@@ -1491,26 +1571,48 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
       if (match) return match.id;
     }
 
-    // 2. Coincidencia por ID o código de dispositivo en la tabla rosetas
+    // 2. Si es un Patch Panel, revisar si este puerto ya tiene un tramo_horizontal activo en BD
+    if (!isSwitch && targetEquipo.id) {
+      try {
+        const { data: ppPort } = await supabase
+          .from('puertos_patch_panel')
+          .select('id')
+          .eq('patch_panel_id', targetEquipo.id)
+          .eq('numero_puerto', targetPortNum)
+          .maybeSingle();
+
+        if (ppPort?.id) {
+          const { data: existingTh } = await supabase
+            .from('tramo_horizontal')
+            .select('roseta_id')
+            .eq('puerto_patch_panel_id', ppPort.id)
+            .eq('estado', 'activo')
+            .maybeSingle();
+          if (existingTh?.roseta_id) return existingTh.roseta_id;
+        }
+      } catch (err) {
+        console.warn('No se pudo consultar tramo_horizontal previo:', err);
+      }
+    }
+
+    // 3. Coincidencia por ID o código de dispositivo en la tabla rosetas
+    const resolvedCodigo =
+      dispositivoCodigo ||
+      camaras.find(c => c.id === dispositivoId)?.codigo ||
+      puntosRed.find(p => p.id === dispositivoId)?.codigo;
+
     if (dispositivoId) {
       const matchById = rosetasList.find(r => r.id === dispositivoId);
       if (matchById) return matchById.id;
     }
-    if (dispositivoCodigo) {
-      const matchByCode = rosetasList.find(r => 
-        r.codigo === dispositivoCodigo || 
-        r.codigo === `ROS-${dispositivoCodigo}` ||
-        r.codigo.toLowerCase() === dispositivoCodigo.toLowerCase()
+    if (resolvedCodigo) {
+      const matchByCode = rosetasList.find(r =>
+        r.codigo === resolvedCodigo ||
+        r.codigo === `ROS-${resolvedCodigo}` ||
+        r.codigo.toLowerCase() === resolvedCodigo.toLowerCase()
       );
       if (matchByCode) return matchByCode.id;
     }
-
-    // 3. Patrón de código de roseta por número de puerto (ej. PR-FUNC-P18, PR-SALA-P31)
-    const matchByPort = rosetasList.find(r => 
-      r.codigo.endsWith(`P${targetPortNum}`) || 
-      r.codigo.endsWith(`P${String(targetPortNum).padStart(2, '0')}`)
-    );
-    if (matchByPort) return matchByPort.id;
 
     // 4. Consulta directa a la base de datos si la lista local estuviera desactualizada
     try {
@@ -1525,17 +1627,20 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
           const found = dbRosetas.find(r => r.id === dispositivoId);
           if (found) return found.id;
         }
-        if (dispositivoCodigo) {
-          const found = dbRosetas.find(r => 
-            r.codigo === dispositivoCodigo || 
-            r.codigo === `ROS-${dispositivoCodigo}`
+        if (resolvedCodigo) {
+          const found = dbRosetas.find(r =>
+            r.codigo === resolvedCodigo ||
+            r.codigo === `ROS-${resolvedCodigo}` ||
+            r.codigo.toLowerCase() === resolvedCodigo.toLowerCase()
           );
           if (found) return found.id;
         }
       }
 
       // 5. Crear roseta si no existe ninguna asociada para permitir la conexión
-      const newCodigo = portMapeo?.roseta_codigo || (dispositivoCodigo ? `ROS-${dispositivoCodigo}` : `PR-P${targetPortNum}`);
+      const newCodigo =
+        portMapeo?.roseta_codigo ||
+        (resolvedCodigo ? `ROS-${resolvedCodigo}` : `${targetEquipo.codigo || 'PP'}-P${String(targetPortNum).padStart(2, '0')}`);
       const { data: createdRoseta } = await supabase.from('rosetas').insert({
         codigo: newCodigo,
         piso_id: currentRack?.piso_id || null,
@@ -1997,11 +2102,18 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
       const sw = equipos.find(e => e.id === switchId);
 
       // 1. Asegurar tramo_cross_connect físico entre switch y patch panel
-      await ensureCrossConnect(patchPanelId, patchPort, switchId, switchPort);
+      const { ppPortId } = await ensureCrossConnect(patchPanelId, patchPort, switchId, switchPort);
 
-      // 2. Conectar dispositivo a roseta mediante RPC si aplica
-      const rosetaId = await resolveRosetaId(pp || ({ id: patchPanelId, tipo: 'patch_panel' } as Equipo), patchPort, camaraId);
+      // 2. Resolver roseta, asegurar tramo_horizontal y conectar dispositivo mediante RPC
+      const targetCam = camaras.find(c => c.id === camaraId);
+      const rosetaId = await resolveRosetaId(
+        pp || ({ id: patchPanelId, tipo: 'patch_panel' } as Equipo),
+        patchPort,
+        camaraId,
+        targetCam?.codigo
+      );
       if (rosetaId) {
+        await ensureHorizontalLink(patchPanelId, patchPort, rosetaId, ppPortId);
         await handleConnectDispositivoRpc(camaraId, rosetaId, 'Técnico de Terreno');
       }
 
@@ -2046,11 +2158,18 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
       const sw = equipos.find(e => e.id === switchId);
 
       // 1. Asegurar tramo_cross_connect físico entre switch y patch panel
-      const { swPortId } = await ensureCrossConnect(patchPanelId, patchPort, switchId, switchPort);
+      const { swPortId, ppPortId } = await ensureCrossConnect(patchPanelId, patchPort, switchId, switchPort);
 
-      // 2. Conectar dispositivo a roseta mediante RPC si aplica
-      const rosetaId = await resolveRosetaId(pp || ({ id: patchPanelId, tipo: 'patch_panel' } as Equipo), patchPort, puntoRedId);
+      // 2. Resolver roseta, asegurar tramo_horizontal y conectar dispositivo mediante RPC
+      const targetPunto = puntosRed.find(p => p.id === puntoRedId);
+      const rosetaId = await resolveRosetaId(
+        pp || ({ id: patchPanelId, tipo: 'patch_panel' } as Equipo),
+        patchPort,
+        puntoRedId,
+        targetPunto?.codigo
+      );
       if (rosetaId) {
+        await ensureHorizontalLink(patchPanelId, patchPort, rosetaId, ppPortId);
         await handleConnectDispositivoRpc(puntoRedId, rosetaId, 'Técnico de Terreno');
       }
 
@@ -5129,18 +5248,6 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
               scheduleCableRecalc();
             }}
             onSelectExistentePunto={async (puntoId) => {
-              const pp = equipos.find(e => e.id === assignModal.patchPanelId);
-              const rosetaId = await resolveRosetaId(pp || ({ id: assignModal.patchPanelId, tipo: 'patch_panel' } as Equipo), assignModal.patchPort, puntoId);
-              if (rosetaId) {
-                const connected = await handleConnectDispositivoRpc(puntoId, rosetaId, 'Técnico de Terreno');
-                if (connected) {
-                  setAssignModal(null);
-                  setSelectedPort(null);
-                  await loadRackData();
-                  scheduleCableRecalc();
-                  return;
-                }
-              }
               await handleCreateOrUpdateConnection(
                 assignModal.patchPanelId,
                 assignModal.patchPort,
@@ -5155,18 +5262,6 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
               scheduleCableRecalc();
             }}
             onSelectExistenteCamara={async (camaraId) => {
-              const pp = equipos.find(e => e.id === assignModal.patchPanelId);
-              const rosetaId = await resolveRosetaId(pp || ({ id: assignModal.patchPanelId, tipo: 'patch_panel' } as Equipo), assignModal.patchPort, camaraId);
-              if (rosetaId) {
-                const connected = await handleConnectDispositivoRpc(camaraId, rosetaId, 'Técnico de Terreno');
-                if (connected) {
-                  setAssignModal(null);
-                  setSelectedPort(null);
-                  await loadRackData();
-                  scheduleCableRecalc();
-                  return;
-                }
-              }
               await handleCreateOrUpdateConnection(
                 assignModal.patchPanelId,
                 assignModal.patchPort,
