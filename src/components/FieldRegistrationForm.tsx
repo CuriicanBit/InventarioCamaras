@@ -1775,11 +1775,12 @@ export const FieldRegistrationForm: React.FC<FieldRegistrationFormProps> = ({
 
             return (
               <svg 
+                key={selectedPisoId || 'no-piso'}
                 viewBox="0 0 400 220" 
                 tabIndex={0}
                 role="application"
                 aria-label="Plano interactivo para posicionar la cámara con clic o flechas del teclado"
-                className="w-full h-56 select-none rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full aspect-[400/220] min-h-[360px] max-h-[68vh] select-none rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
                 onClick={handleFloorPlanClick}
                 onKeyDown={handleFloorPlanKeyDown}
               >
@@ -1793,6 +1794,7 @@ export const FieldRegistrationForm: React.FC<FieldRegistrationFormProps> = ({
                 {/* Custom Floor Plan Image corresponding to the selected building and floor */}
                 {currentPiso?.plano_url ? (
                   <image 
+                    key={`${currentPiso.id}-${currentPiso.plano_url.slice(0, 64)}`}
                     href={currentPiso.plano_url} 
                     xlinkHref={currentPiso.plano_url}
                     x="0" 

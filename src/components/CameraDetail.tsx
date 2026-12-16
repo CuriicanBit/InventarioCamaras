@@ -1147,7 +1147,7 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
             </div>
 
             <div className="bg-[#f8fafc] border border-slate-300 rounded p-2 overflow-hidden shadow-inner mb-3">
-              <svg viewBox="0 0 400 220" className="w-full h-48 select-none">
+              <svg viewBox="0 0 400 220" className="w-full aspect-[400/220] min-h-[260px] select-none">
                 <defs>
                   <pattern id="gridDet" width="20" height="20" patternUnits="userSpaceOnUse">
                     <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#e2e8f0" strokeWidth="0.5" />
@@ -1158,6 +1158,7 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
                 {/* Custom floor plan image if loaded for this piso */}
                 {currentPiso?.plano_url ? (
                   <image 
+                    key={`${currentPiso.id}-${currentPiso.plano_url.slice(0, 64)}`}
                     href={currentPiso.plano_url} 
                     xlinkHref={currentPiso.plano_url}
                     x="0" 
@@ -1277,7 +1278,7 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
       {/* FULL EDIT CAMERA MODAL WITH POSITION PIN-MOVER, LOCATION & NETWORKING */}
       {isEditing && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-lg border border-slate-200 shadow-xl max-w-4xl w-full max-h-[92vh] overflow-y-auto animate-in fade-in zoom-in-95 duration-150 font-mono text-xs">
+          <div className="bg-white rounded-lg border border-slate-200 shadow-xl max-w-6xl w-full max-h-[92vh] overflow-y-auto animate-in fade-in zoom-in-95 duration-150 font-mono text-xs">
             <div className="p-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between sticky top-0 z-10">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                 <Edit3 className="w-4 h-4 text-blue-600" />
@@ -1641,7 +1642,10 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
                     <select
                       required
                       value={editFormData.piso_id || ''}
-                      onChange={(e) => setEditFormData({ ...editFormData, piso_id: e.target.value })}
+                      onChange={(e) => {
+                        const newPisoId = e.target.value;
+                        setEditFormData(prev => ({ ...prev, piso_id: newPisoId }));
+                      }}
                       className="w-full px-3 py-1.5 border border-slate-300 rounded bg-white"
                     >
                       <option value="" disabled>Seleccione piso...</option>
@@ -1863,15 +1867,23 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
                   const editPiso = pisos.find(p => p.id === editFormData.piso_id);
                   const editEdificio = editPiso ? edificios.find(e => e.id === editPiso.edificio_id) : null;
                   const editCampus = editEdificio ? campusList.find(c => c.id === editEdificio.campus_id) : null;
+                  const editRackObj = editFormData.rack_id ? allRacks.find(r => r.id === editFormData.rack_id) : null;
+                  const editRackPiso = editRackObj?.piso_id ? pisos.find(p => p.id === editRackObj.piso_id) : null;
+                  const isDifferentFloorFromRack = Boolean(editRackPiso && editPiso && editRackPiso.id !== editPiso.id);
 
                   return (
                     <div className="bg-white border border-slate-200 rounded p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="text-slate-500">Plano Arquitectónico:</span>
                         <strong className="text-blue-800">
                           {editEdificio?.nombre || 'Edificio'} — {editPiso?.nombre || 'Piso'}
                         </strong>
                         <span className="text-slate-400">({editCampus?.nombre || 'Campus'})</span>
+                        {isDifferentFloorFromRack && editRackPiso && (
+                          <span className="bg-blue-50 text-blue-700 border border-blue-200 px-1.5 py-0.5 rounded text-[10px]">
+                            Piso cámara (Rack en {editRackPiso.nombre})
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-2">
@@ -1909,11 +1921,12 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
                 {/* SVG Interactive Plan */}
                 <div className="bg-[#f8fafc] border-2 border-slate-300 rounded-lg p-2 relative overflow-hidden shadow-inner cursor-crosshair">
                   <svg 
+                    key={editFormData.piso_id || 'no-piso'}
                     viewBox="0 0 400 220" 
                     tabIndex={0}
                     role="application"
                     aria-label="Plano interactivo para posicionar la cámara con clic o flechas del teclado"
-                    className="w-full h-52 select-none rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="w-full aspect-[400/220] min-h-[360px] max-h-[68vh] select-none rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
                     onClick={handleFloorPlanClick}
                     onKeyDown={handleFloorPlanKeyDown}
                   >
@@ -1931,7 +1944,9 @@ export const CameraDetail: React.FC<CameraDetailProps> = ({
                       if (editPiso?.plano_url) {
                         return (
                           <image 
+                            key={`${editPiso.id}-${editPiso.plano_url.slice(0, 64)}`}
                             href={editPiso.plano_url} 
+                            xlinkHref={editPiso.plano_url}
                             x="0" 
                             y="0" 
                             width="400" 
