@@ -185,6 +185,10 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
   const [camaras, setCamaras] = useState<Camara[]>([]);
   const [puntosRed, setPuntosRed] = useState<PuntoRed[]>([]);
   const [rosetasList, setRosetasList] = useState<any[]>([]);
+  const [rawPatchPanelPorts, setRawPatchPanelPorts] = useState<Array<{ id: string; patch_panel_id: string; numero_puerto: number }>>([]);
+  const [rawCrossConnects, setRawCrossConnects] = useState<Array<{ id: string; puerto_switch_id: string; puerto_patch_panel_id: string; estado: string }>>([]);
+  const [rawHorizontals, setRawHorizontals] = useState<Array<{ id: string; puerto_patch_panel_id: string; roseta_id: string; estado: string }>>([]);
+  const [rawActiveConexiones, setRawActiveConexiones] = useState<Array<{ id: string; roseta_id: string; dispositivo_id: string | null; dispositivo_codigo: string | null; dispositivo_tipo: string | null }>>([]);
   const dragHandledRef = useRef<boolean>(false);
   const [switchPortsOccupation, setSwitchPortsOccupation] = useState<PuertoSwitchOcupacion[]>([]);
   const [vlansList, setVlansList] = useState<Vlan[]>([]);
@@ -343,7 +347,6 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
       setLoading(true);
       const [
         { data: eqData },
-        loadedMapeo,
         { data: pisosData },
         { data: edificiosData },
         { data: histData },
@@ -351,25 +354,63 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
         rosetasData,
         realCamarasData,
         realPuntosData,
-        activeConexionesData
+        activeConexionesData,
+        activeCrossConnectsData,
+        activeHorizontalsData
       ] = await Promise.all([
         supabase.from('equipos').select('*, marca_rel:marcas(*), modelo_rel:modelos(*)').eq('rack_id', currentRack.id),
-        fetchAllRows<MapeoPuertoCompleto>('v_mapeo_puertos_completo', '*'),
         supabase.from('pisos').select('*'),
         supabase.from('edificios').select('*'),
         supabase.from('historial_mantenimiento').select('*').eq('entidad_tipo', 'equipo').order('created_at', { ascending: false }).limit(20),
         supabase.from('vlans').select('*').order('numero'),
-        fetchAllRows('rosetas', '*'),
-        fetchAllRows('camaras', '*, marca_rel:marcas(*), modelo_rel:modelos(*)'),
-        fetchAllRows('puntos_red', '*'),
-        fetchAllRows('conexiones_logicas', 'id, dispositivo_id, dispositivo_codigo, dispositivo_tipo', { col: 'estado', val: 'activa' })
+        fetchAllRows('rosetas', '*', { orderBy: { col: 'id', ascending: true } }),
+        fetchAllRows('camaras', '*, marca_rel:marcas(*), modelo_rel:modelos(*)', { orderBy: { col: 'id', ascending: true } }),
+        fetchAllRows('puntos_red', '*', { orderBy: { col: 'id', ascending: true } }),
+        fetchAllRows('conexiones_logicas', 'id, roseta_id, dispositivo_id, dispositivo_codigo, dispositivo_tipo', { eq: { col: 'estado', val: 'activa' }, orderBy: { col: 'id', ascending: true } }),
+        fetchAllRows('tramo_cross_connect', 'id, puerto_switch_id, puerto_patch_panel_id, estado', { eq: { col: 'estado', val: 'activo' }, orderBy: { col: 'id', ascending: true } }),
+        fetchAllRows('tramo_horizontal', 'id, puerto_patch_panel_id, roseta_id, estado', { eq: { col: 'estado', val: 'activo' }, orderBy: { col: 'id', ascending: true } })
       ]);
 
       const loadedEquipos = eqData || [];
+      const swIds = loadedEquipos.filter(e => e.tipo === 'switch').map(s => s.id);
+      const ppIds = loadedEquipos.filter(e => e.tipo === 'patch_panel').map(p => p.id);
+      const swCodes = Array.from(new Set(loadedEquipos.filter(e => e.tipo === 'switch' && e.codigo).map(s => s.codigo)));
+      const ppCodes = Array.from(new Set(loadedEquipos.filter(e => e.tipo === 'patch_panel' && e.codigo).map(p => p.codigo)));
+
+      // Cargar v_mapeo_puertos_completo filtrado por los equipos de este rack (evita truncado/desfase por paginación global)
+      const [mapeoSwRes, mapeoPpRes, ppPortsRes] = await Promise.all([
+        swCodes.length > 0
+          ? supabase.from('v_mapeo_puertos_completo').select('*').in('switch_codigo', swCodes).range(0, 999)
+          : Promise.resolve({ data: [] as MapeoPuertoCompleto[] }),
+        ppCodes.length > 0
+          ? supabase.from('v_mapeo_puertos_completo').select('*').in('patch_panel_codigo', ppCodes).range(0, 999)
+          : Promise.resolve({ data: [] as MapeoPuertoCompleto[] }),
+        ppIds.length > 0
+          ? supabase.from('puertos_patch_panel').select('id, patch_panel_id, numero_puerto').in('patch_panel_id', ppIds).range(0, 999)
+          : Promise.resolve({ data: [] as Array<{ id: string; patch_panel_id: string; numero_puerto: number }> })
+      ]);
+
+      const mapeoDedup = new Map<string, MapeoPuertoCompleto>();
+      [...(mapeoSwRes.data || []), ...(mapeoPpRes.data || [])].forEach((m: MapeoPuertoCompleto) => {
+        const key = [
+          m.tramo_cross_connect_id || '',
+          m.tramo_horizontal_id || '',
+          m.conexion_logica_id || '',
+          m.puerto_switch_id || `${m.switch_codigo || ''}:${m.switch_puerto_numero || ''}`,
+          m.puerto_patch_panel_id || `${m.patch_panel_codigo || ''}:${m.patch_panel_puerto_numero || ''}`
+        ].join('|');
+        if (!mapeoDedup.has(key)) mapeoDedup.set(key, m);
+      });
+      const loadedMapeo = Array.from(mapeoDedup.values());
+
       const activeConexiones = activeConexionesData || [];
       const conexionById = new Map(activeConexiones.map((cl: any) => [cl.id, cl]));
       setEquipos(loadedEquipos);
       setMapeoPuertos(loadedMapeo);
+      setRawPatchPanelPorts(ppPortsRes.data || []);
+      setRawCrossConnects(activeCrossConnectsData || []);
+      setRawHorizontals(activeHorizontalsData || []);
+      setRawActiveConexiones(activeConexiones);
       setVlansList(vlansData || []);
       if (rosetasData) setRosetasList(rosetasData);
 
@@ -445,9 +486,6 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
         }
       });
       setPuntosRed(synthPuntos);
-
-      const swIds = loadedEquipos.filter(e => e.tipo === 'switch').map(s => s.id);
-      const ppIds = loadedEquipos.filter(e => e.tipo === 'patch_panel').map(p => p.id);
 
       let spDataLoaded: any[] = [];
       if (swIds.length > 0) {
@@ -791,6 +829,109 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
       }
     });
 
+    // 1.5 Reconciliación directa desde tramo_cross_connect y tramo_horizontal (cubre enlaces "Solo Cable" o filas omitidas por la vista)
+    const swPortById = new Map(switchPortsOccupation.map(sp => [sp.puerto_switch_id, sp]));
+    const ppPortById = new Map(rawPatchPanelPorts.map(pp => [pp.id, pp]));
+    const thByPpPortId = new Map(rawHorizontals.map(th => [th.puerto_patch_panel_id, th]));
+    const clByRosetaId = new Map(rawActiveConexiones.map(cl => [cl.roseta_id, cl]));
+    const rosetaById = new Map(rosetasList.map((r: any) => [r.id, r]));
+
+    rawCrossConnects.forEach((tc) => {
+      const swPort = swPortById.get(tc.puerto_switch_id);
+      const ppPort = ppPortById.get(tc.puerto_patch_panel_id);
+      if (!swPort || !ppPort) return;
+
+      const swEquipo = equipos.find(e => e.id === swPort.switch_id);
+      const ppEquipo = equipos.find(e => e.id === ppPort.patch_panel_id);
+      if (!swEquipo || !ppEquipo) return;
+
+      const swKey = makePortKey(swEquipo.id, swPort.numero_puerto);
+      const ppKey = makePortKey(ppEquipo.id, ppPort.numero_puerto);
+
+      const th = thByPpPortId.get(ppPort.id);
+      const roseta = th ? rosetaById.get(th.roseta_id) : undefined;
+      const cl = th ? clByRosetaId.get(th.roseta_id) : undefined;
+
+      const cleanDevCode = cl?.dispositivo_codigo?.trim().toLowerCase();
+      const matchingCam =
+        (cl?.dispositivo_id ? camaras.find(c => c.id === cl.dispositivo_id) : undefined) ||
+        (cleanDevCode ? camaras.find(c => c.codigo?.trim().toLowerCase() === cleanDevCode) : undefined);
+      const matchingPunto =
+        (cl?.dispositivo_id ? puntosRed.find(p => p.id === cl.dispositivo_id) : undefined) ||
+        (cleanDevCode ? puntosRed.find(p => p.codigo?.trim().toLowerCase() === cleanDevCode) : undefined);
+
+      const hasDevice = Boolean(cl?.dispositivo_codigo || matchingCam || matchingPunto);
+      const swVlan = switchPortVlanMap[swKey];
+      const isCam = cl?.dispositivo_tipo === 'camara' || Boolean(matchingCam);
+
+      const entity: PortEntity = {
+        tipo: !hasDevice ? 'enlace_vacio' : (cl?.dispositivo_tipo || (isCam ? 'camara' : 'punto_red')),
+        camara: matchingCam,
+        punto: matchingPunto,
+        codigo: cl?.dispositivo_codigo || matchingCam?.codigo || matchingPunto?.codigo || (roseta?.codigo ? `Roseta ${roseta.codigo}` : 'Enlace Vacío'),
+        subtitulo: roseta?.ubicacion_especifica || (roseta?.codigo ? `Roseta: ${roseta.codigo}` : 'Solo cable físico'),
+        rosetaCodigo: roseta?.codigo || null,
+        estadoVisual: hasDevice ? 'ocupado_con_dispositivo' : 'enlace_vacio'
+      };
+
+      if (!swMap[swKey]) swMap[swKey] = entity;
+      if (!ppMap[ppKey]) ppMap[ppKey] = entity;
+
+      const alreadyConnected = conns.some(
+        c =>
+          (c.patchPanelId === ppEquipo.id && c.patchPort === ppPort.numero_puerto) ||
+          (c.switchId === swEquipo.id && c.switchPortNum === swPort.numero_puerto)
+      );
+
+      if (!alreadyConnected) {
+        conns.push({
+          id: tc.id,
+          tipo: !hasDevice ? 'enlace_vacio' : (isCam ? 'camara' : 'punto_red'),
+          camera: matchingCam,
+          puntoRed: matchingPunto,
+          codigo: cl?.dispositivo_codigo || matchingCam?.codigo || matchingPunto?.codigo || (roseta?.codigo ? `Roseta ${roseta.codigo}` : 'Enlace físico'),
+          subtitulo: !hasDevice
+            ? (roseta?.codigo ? `Roseta ${roseta.codigo}` : 'Enlace sin dispositivo')
+            : (isCam ? 'Cámara CCTV' : (cl?.dispositivo_tipo === 'access_point' ? 'WiFi AP' : 'Datos Funcionario')),
+          patchPanelId: ppEquipo.id,
+          patchPort: ppPort.numero_puerto,
+          switchId: swEquipo.id,
+          switchPortNum: swPort.numero_puerto,
+          switchPortLabel: `Fa0/${swPort.numero_puerto}`,
+          color: !hasDevice ? '#64748b' : (swVlan?.vlan_color || CABLE_PALETTE[conns.length % CABLE_PALETTE.length])
+        });
+      }
+    });
+
+    // Asegurar estado visual en puertos de Patch Panel con tramo_horizontal aunque aún no tengan cross-connect
+    rawHorizontals.forEach((th) => {
+      const ppPort = ppPortById.get(th.puerto_patch_panel_id);
+      if (!ppPort) return;
+      const ppKey = makePortKey(ppPort.patch_panel_id, ppPort.numero_puerto);
+      if (ppMap[ppKey]) return;
+
+      const roseta = rosetaById.get(th.roseta_id);
+      const cl = clByRosetaId.get(th.roseta_id);
+      const cleanDevCode = cl?.dispositivo_codigo?.trim().toLowerCase();
+      const matchingCam =
+        (cl?.dispositivo_id ? camaras.find(c => c.id === cl.dispositivo_id) : undefined) ||
+        (cleanDevCode ? camaras.find(c => c.codigo?.trim().toLowerCase() === cleanDevCode) : undefined);
+      const matchingPunto =
+        (cl?.dispositivo_id ? puntosRed.find(p => p.id === cl.dispositivo_id) : undefined) ||
+        (cleanDevCode ? puntosRed.find(p => p.codigo?.trim().toLowerCase() === cleanDevCode) : undefined);
+      const hasDevice = Boolean(cl?.dispositivo_codigo || matchingCam || matchingPunto);
+
+      ppMap[ppKey] = {
+        tipo: !hasDevice ? 'enlace_vacio' : (cl?.dispositivo_tipo || (matchingCam ? 'camara' : 'punto_red')),
+        camara: matchingCam,
+        punto: matchingPunto,
+        codigo: cl?.dispositivo_codigo || matchingCam?.codigo || matchingPunto?.codigo || (roseta?.codigo ? `Roseta ${roseta.codigo}` : 'Enlace Vacío'),
+        subtitulo: roseta?.ubicacion_especifica || (roseta?.codigo ? `Roseta: ${roseta.codigo}` : undefined),
+        rosetaCodigo: roseta?.codigo || null,
+        estadoVisual: hasDevice ? 'ocupado_con_dispositivo' : 'enlace_vacio'
+      };
+    });
+
     // 2. Fallback / Process Cameras for backwards compatibility
     camaras.forEach((cam) => {
       const swNum = parseSwitchPortNumber(cam.puerto_switch);
@@ -904,7 +1045,7 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
       patchPortToEntity: ppMap,
       switchPortToEntity: swMap
     };
-  }, [mapeoPuertos, equipos, camaras, puntosRed, switchPortsOccupation]);
+  }, [mapeoPuertos, equipos, camaras, puntosRed, switchPortsOccupation, rawPatchPanelPorts, rawCrossConnects, rawHorizontals, rawActiveConexiones, rosetasList, switchPortVlanMap]);
 
   // Find connection for a given port
   const findConnectionForPort = (equipoId: string, portNum: number): CrossConnectCable | undefined => {
@@ -1068,7 +1209,7 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
     scheduleCableRecalc();
     const timer = setTimeout(scheduleCableRecalc, 60);
     return () => clearTimeout(timer);
-  }, [rackBayEquipos, connections, rackNvrs, nvrUplinks, loading, portLayoutMode, viewMode, zoomScale, scheduleCableRecalc]);
+  }, [rackBayEquipos, connections, rackNvrs, nvrUplinks, loading, portLayoutMode, viewMode, zoomScale, showInspector, scheduleCableRecalc]);
 
   useEffect(() => {
     window.addEventListener('resize', scheduleCableRecalc);
