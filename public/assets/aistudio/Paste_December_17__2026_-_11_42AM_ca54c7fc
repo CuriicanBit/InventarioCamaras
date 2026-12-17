@@ -1,0 +1,600 @@
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?or=%28puerto_switch_id.eq.1d0df5f0-1b7c-436a-98aa-07bf7d3db65a%2Cpuerto_patch_panel_id.eq.554e00c3-cec7-4dff-966a-2b17b7774a5c%29&estado=eq.activo", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "content-profile": "public",
+    "content-type": "application/json",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": "{\"estado\":\"inactivo\",\"fecha_desconexion\":\"2026-12-17T14:23:39.644Z\"}",
+  "method": "PATCH",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id", {
+  "headers": {
+    "accept": "application/vnd.pgrst.object+json",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "content-profile": "public",
+    "content-type": "application/json",
+    "pragma": "no-cache",
+    "prefer": "return=representation",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": "{\"puerto_switch_id\":\"1d0df5f0-1b7c-436a-98aa-07bf7d3db65a\",\"puerto_patch_panel_id\":\"554e00c3-cec7-4dff-966a-2b17b7774a5c\",\"estado\":\"activo\"}",
+  "method": "POST",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?or=%28puerto_switch_id.eq.1d0df5f0-1b7c-436a-98aa-07bf7d3db65a%2Cpuerto_patch_panel_id.eq.554e00c3-cec7-4dff-966a-2b17b7774a5c%29&estado=eq.activo", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "content-profile": "public",
+    "content-type": "application/json",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": "{\"estado\":\"inactivo\",\"fecha_desconexion\":\"2026-12-17T14:24:01.217Z\"}",
+  "method": "PATCH",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id", {
+  "headers": {
+    "accept": "application/vnd.pgrst.object+json",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "content-profile": "public",
+    "content-type": "application/json",
+    "pragma": "no-cache",
+    "prefer": "return=representation",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": "{\"puerto_switch_id\":\"1d0df5f0-1b7c-436a-98aa-07bf7d3db65a\",\"puerto_patch_panel_id\":\"554e00c3-cec7-4dff-966a-2b17b7774a5c\",\"estado\":\"activo\"}",
+  "method": "POST",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id%2Cpuerto_switch_id%2Cpuerto_patch_panel_id%2Cestado&offset=0&limit=1000&estado=eq.activo&order=id.asc", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "accept-profile": "public",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": null,
+  "method": "GET",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id%2Cpuerto_switch_id%2Cpuerto_patch_panel_id%2Cestado&offset=0&limit=1000&estado=eq.activo&order=id.asc", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "accept-profile": "public",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": null,
+  "method": "GET",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id%2Cpuerto_switch_id%2Cpuerto_patch_panel_id%2Cestado&offset=0&limit=1000&estado=eq.activo&order=id.asc", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "accept-profile": "public",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": null,
+  "method": "GET",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id%2Cpuerto_switch_id%2Cpuerto_patch_panel_id%2Cestado&offset=0&limit=1000&estado=eq.activo&order=id.asc", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "accept-profile": "public",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": null,
+  "method": "GET",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?or=%28puerto_switch_id.eq.30103d09-3ba3-400c-bfd2-a4709764b5b8%2Cpuerto_patch_panel_id.eq.bcff258c-5dc8-47d6-b519-007e2c1fbe65%29&estado=eq.activo", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "content-profile": "public",
+    "content-type": "application/json",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": "{\"estado\":\"inactivo\",\"fecha_desconexion\":\"2026-12-17T14:40:15.787Z\"}",
+  "method": "PATCH",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id", {
+  "headers": {
+    "accept": "application/vnd.pgrst.object+json",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "content-profile": "public",
+    "content-type": "application/json",
+    "pragma": "no-cache",
+    "prefer": "return=representation",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": "{\"puerto_switch_id\":\"30103d09-3ba3-400c-bfd2-a4709764b5b8\",\"puerto_patch_panel_id\":\"bcff258c-5dc8-47d6-b519-007e2c1fbe65\",\"estado\":\"activo\"}",
+  "method": "POST",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id%2Cpuerto_switch_id%2Cpuerto_patch_panel_id%2Cestado&offset=0&limit=1000&estado=eq.activo&order=id.asc", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "accept-profile": "public",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": null,
+  "method": "GET",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id%2Cpuerto_switch_id%2Cpuerto_patch_panel_id%2Cestado&offset=0&limit=1000&estado=eq.activo&order=id.asc", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "accept-profile": "public",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": null,
+  "method": "GET",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?id=eq.e73aeda4-f662-43f7-98a9-745ea4d4a112", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "content-profile": "public",
+    "content-type": "application/json",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": "{\"estado\":\"inactivo\",\"fecha_desconexion\":\"2026-12-17T14:40:24.335Z\"}",
+  "method": "PATCH",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id%2Cpuerto_switch_id%2Cpuerto_patch_panel_id%2Cestado&offset=0&limit=1000&estado=eq.activo&order=id.asc", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "accept-profile": "public",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": null,
+  "method": "GET",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?or=%28puerto_switch_id.eq.30103d09-3ba3-400c-bfd2-a4709764b5b8%2Cpuerto_patch_panel_id.eq.bcff258c-5dc8-47d6-b519-007e2c1fbe65%29&estado=eq.activo", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "content-profile": "public",
+    "content-type": "application/json",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": "{\"estado\":\"inactivo\",\"fecha_desconexion\":\"2026-12-17T14:40:38.119Z\"}",
+  "method": "PATCH",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id", {
+  "headers": {
+    "accept": "application/vnd.pgrst.object+json",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "content-profile": "public",
+    "content-type": "application/json",
+    "pragma": "no-cache",
+    "prefer": "return=representation",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": "{\"puerto_switch_id\":\"30103d09-3ba3-400c-bfd2-a4709764b5b8\",\"puerto_patch_panel_id\":\"bcff258c-5dc8-47d6-b519-007e2c1fbe65\",\"estado\":\"activo\"}",
+  "method": "POST",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id%2Cpuerto_switch_id%2Cpuerto_patch_panel_id%2Cestado&offset=0&limit=1000&estado=eq.activo&order=id.asc", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "accept-profile": "public",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": null,
+  "method": "GET",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id%2Cpuerto_switch_id%2Cpuerto_patch_panel_id%2Cestado&offset=0&limit=1000&estado=eq.activo&order=id.asc", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "accept-profile": "public",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": null,
+  "method": "GET",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?or=%28puerto_switch_id.eq.30103d09-3ba3-400c-bfd2-a4709764b5b8%2Cpuerto_patch_panel_id.eq.bcff258c-5dc8-47d6-b519-007e2c1fbe65%29&estado=eq.activo", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "content-profile": "public",
+    "content-type": "application/json",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": "{\"estado\":\"inactivo\",\"fecha_desconexion\":\"2026-12-17T14:40:41.389Z\"}",
+  "method": "PATCH",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id", {
+  "headers": {
+    "accept": "application/vnd.pgrst.object+json",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "content-profile": "public",
+    "content-type": "application/json",
+    "pragma": "no-cache",
+    "prefer": "return=representation",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": "{\"puerto_switch_id\":\"30103d09-3ba3-400c-bfd2-a4709764b5b8\",\"puerto_patch_panel_id\":\"bcff258c-5dc8-47d6-b519-007e2c1fbe65\",\"estado\":\"activo\"}",
+  "method": "POST",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id%2Cpuerto_switch_id%2Cpuerto_patch_panel_id%2Cestado&offset=0&limit=1000&estado=eq.activo&order=id.asc", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "accept-profile": "public",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": null,
+  "method": "GET",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id%2Cpuerto_switch_id%2Cpuerto_patch_panel_id%2Cestado&offset=0&limit=1000&estado=eq.activo&order=id.asc", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "accept-profile": "public",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": null,
+  "method": "GET",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id%2Cpuerto_switch_id%2Cpuerto_patch_panel_id%2Cestado&offset=0&limit=1000&estado=eq.activo&order=id.asc", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "accept-profile": "public",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": null,
+  "method": "GET",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id%2Cpuerto_switch_id%2Cpuerto_patch_panel_id%2Cestado&offset=0&limit=1000&estado=eq.activo&order=id.asc", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "accept-profile": "public",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": null,
+  "method": "GET",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id%2Cpuerto_switch_id%2Cpuerto_patch_panel_id%2Cestado&offset=0&limit=1000&estado=eq.activo&order=id.asc", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "accept-profile": "public",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": null,
+  "method": "GET",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id%2Cpuerto_switch_id%2Cpuerto_patch_panel_id%2Cestado&offset=0&limit=1000&estado=eq.activo&order=id.asc", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "accept-profile": "public",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": null,
+  "method": "GET",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id%2Cpuerto_switch_id%2Cpuerto_patch_panel_id%2Cestado&offset=0&limit=1000&estado=eq.activo&order=id.asc", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "accept-profile": "public",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": null,
+  "method": "GET",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?or=%28puerto_switch_id.eq.30103d09-3ba3-400c-bfd2-a4709764b5b8%2Cpuerto_patch_panel_id.eq.bcff258c-5dc8-47d6-b519-007e2c1fbe65%29&estado=eq.activo", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "content-profile": "public",
+    "content-type": "application/json",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": "{\"estado\":\"inactivo\",\"fecha_desconexion\":\"2026-12-17T14:41:13.072Z\"}",
+  "method": "PATCH",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id", {
+  "headers": {
+    "accept": "application/vnd.pgrst.object+json",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "content-profile": "public",
+    "content-type": "application/json",
+    "pragma": "no-cache",
+    "prefer": "return=representation",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": "{\"puerto_switch_id\":\"30103d09-3ba3-400c-bfd2-a4709764b5b8\",\"puerto_patch_panel_id\":\"bcff258c-5dc8-47d6-b519-007e2c1fbe65\",\"estado\":\"activo\"}",
+  "method": "POST",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?or=%28puerto_switch_id.eq.30103d09-3ba3-400c-bfd2-a4709764b5b8%2Cpuerto_patch_panel_id.eq.bcff258c-5dc8-47d6-b519-007e2c1fbe65%29&estado=eq.activo", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "content-profile": "public",
+    "content-type": "application/json",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": "{\"estado\":\"inactivo\",\"fecha_desconexion\":\"2026-12-17T14:41:34.898Z\"}",
+  "method": "PATCH",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id", {
+  "headers": {
+    "accept": "application/vnd.pgrst.object+json",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "content-profile": "public",
+    "content-type": "application/json",
+    "pragma": "no-cache",
+    "prefer": "return=representation",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": "{\"puerto_switch_id\":\"30103d09-3ba3-400c-bfd2-a4709764b5b8\",\"puerto_patch_panel_id\":\"bcff258c-5dc8-47d6-b519-007e2c1fbe65\",\"estado\":\"activo\"}",
+  "method": "POST",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id%2Cpuerto_switch_id%2Cpuerto_patch_panel_id%2Cestado&offset=0&limit=1000&estado=eq.activo&order=id.asc", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "accept-profile": "public",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": null,
+  "method": "GET",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id%2Cpuerto_switch_id%2Cpuerto_patch_panel_id%2Cestado&offset=0&limit=1000&estado=eq.activo&order=id.asc", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "accept-profile": "public",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": null,
+  "method": "GET",
+  "mode": "cors",
+  "credentials": "include"
+}); ;
+fetch("http://10.3.0.6:8000/rest/v1/tramo_cross_connect?select=id%2Cpuerto_switch_id%2Cpuerto_patch_panel_id%2Cestado&offset=0&limit=1000&estado=eq.activo&order=id.asc", {
+  "headers": {
+    "accept": "*/*",
+    "accept-language": "es-419,es;q=0.9,en;q=0.8",
+    "accept-profile": "public",
+    "apikey": "sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "authorization": "Bearer sb_publishable_1gvhAHniMk3fuupeE60WFY_H_0GhGKS",
+    "cache-control": "no-cache",
+    "pragma": "no-cache",
+    "x-client-info": "supabase-js/2.117.2; runtime=web"
+  },
+  "referrer": "http://10.3.0.6/",
+  "body": null,
+  "method": "GET",
+  "mode": "cors",
+  "credentials": "include"
+});

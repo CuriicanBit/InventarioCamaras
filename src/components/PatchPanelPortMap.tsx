@@ -1112,8 +1112,14 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
 
     // 1. Cross-Connect Cables (Patch Panel <-> Switch)
     connections.forEach((conn, index) => {
-      const srcEl = portDomRefs.current[makePortKey(conn.patchPanelId, conn.patchPort)];
-      const dstEl = portDomRefs.current[makePortKey(conn.switchId, conn.switchPortNum)];
+      const srcKey = makePortKey(conn.patchPanelId, conn.patchPort);
+      const dstKey = makePortKey(conn.switchId, conn.switchPortNum);
+      const srcEl =
+        portDomRefs.current[srcKey] ||
+        (container.querySelector(`[data-port-key="${srcKey}"]`) as HTMLElement | null);
+      const dstEl =
+        portDomRefs.current[dstKey] ||
+        (container.querySelector(`[data-port-key="${dstKey}"]`) as HTMLElement | null);
 
       if (srcEl && dstEl) {
         const srcRect = srcEl.getBoundingClientRect();
@@ -1215,13 +1221,33 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
       }
     });
 
+    if (connections.length > 0 && Object.keys(newPaths).length === 0) {
+      const firstConn = connections[0];
+      const firstSrcKey = makePortKey(firstConn.patchPanelId, firstConn.patchPort);
+      const firstDstKey = makePortKey(firstConn.switchId, firstConn.switchPortNum);
+      console.warn('[CablesDebug] connections > 0 pero 0 rutas calculadas:', {
+        connectionsCount: connections.length,
+        firstConnId: firstConn.id,
+        firstSrcKey,
+        firstDstKey,
+        hasSrcRef: Boolean(portDomRefs.current[firstSrcKey]),
+        hasDstRef: Boolean(portDomRefs.current[firstDstKey]),
+        hasSrcDom: Boolean(container.querySelector(`[data-port-key="${firstSrcKey}"]`)),
+        hasDstDom: Boolean(container.querySelector(`[data-port-key="${firstDstKey}"]`)),
+        domButtonsCount: container.querySelectorAll('[data-port-key]').length,
+        sampleDomKeys: Array.from(container.querySelectorAll('[data-port-key]')).slice(0, 6).map(el => el.getAttribute('data-port-key'))
+      });
+    }
+
     const sig =
       Object.entries(newPaths).map(([k, v]) => `${k}:${v.d}`).join('|') +
       '::' +
       Object.entries(newNvrPaths).map(([k, v]) => `${k}:${v.d}`).join('|');
 
     if (sig !== lastCableSignatureRef.current) {
-      lastCableSignatureRef.current = sig;
+      if (Object.keys(newPaths).length > 0 || connections.length === 0) {
+        lastCableSignatureRef.current = sig;
+      }
       setCablePaths(newPaths);
       setNvrUplinkPaths(newNvrPaths);
     }
@@ -1252,6 +1278,7 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
   }, [rackBayEquipos, connections, rackNvrs, nvrUplinks, loading, portLayoutMode, viewMode, zoomScale, showInspector, scheduleCableRecalc]);
 
   useEffect(() => {
+    scheduleCableRecalc();
     window.addEventListener('resize', scheduleCableRecalc);
     const el = diagramRef.current;
     let observer: ResizeObserver | null = null;
@@ -1263,7 +1290,7 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
       window.removeEventListener('resize', scheduleCableRecalc);
       observer?.disconnect();
     };
-  }, [scheduleCableRecalc, loading]);
+  }, [scheduleCableRecalc, loading, connections, rackBayEquipos]);
 
   // Smooth debounced hover handler to prevent highlight disappearing when crossing lines
   const handlePortMouseEnter = (equipoId: string, portNum: number) => {
@@ -3330,6 +3357,7 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
     return (
       <button
         key={`port-${key}`}
+        data-port-key={key}
         ref={(el) => { portDomRefs.current[key] = el; }}
         draggable={true}
         onDragStart={(e) => handleDragStartPort(e, eq, pNum)}
