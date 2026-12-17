@@ -44,7 +44,7 @@ import { parsePoePorts, getPoeSelectorMode, POE_ESTANDAR_OPTIONS, getPoeEstandar
 import { MarcaSelect, ModeloSelect, ProveedorSelect } from './catalogs/CatalogSelectors';
 import { DecommissionModal } from './DecommissionModal';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
-import { cleanupDeviceConnectionsOnRetire, purgeDevicesPermanently } from '../utils/dataIntegrity';
+import { cleanupDeviceConnectionsOnRetire, purgeDevicesPermanently, checkUniqueDeviceCodigo } from '../utils/dataIntegrity';
 import { RackBodegaDrawer } from './RackBodegaDrawer';
 import { MaintenanceHistory } from './MaintenanceHistory';
 import { SwitchPortsTable } from './SwitchPortsTable';
@@ -186,6 +186,7 @@ export const RackElevation: React.FC<RackElevationProps> = ({
   const [savingRolRed, setSavingRolRed] = useState(false);
   const [enlacesSwitch, setEnlacesSwitch] = useState<any[]>([]);
   const [portsInUseError, setPortsInUseError] = useState<string | null>(null);
+  const [codigoError, setCodigoError] = useState<string | null>(null);
 
   const totalU = rack.altura_u || 42;
 
@@ -613,6 +614,7 @@ export const RackElevation: React.FC<RackElevationProps> = ({
     const firstFreeSlot = isNonRackeable ? 0 : (findFirstAvailableUSlot(totalU, 1, occupiedSlotsMap) || totalU);
     setFormAlturaU(initialHeight || 1);
     setPortsInUseError(null);
+    setCodigoError(null);
 
     setFormData({
       rack_id: rack.id,
@@ -649,6 +651,7 @@ export const RackElevation: React.FC<RackElevationProps> = ({
     setIsEditing(true);
     setModoAvanzadoU(false);
     setPortsInUseError(null);
+    setCodigoError(null);
     const matchedBrand = marcas.find(m => m.id === eq.marca_id || m.nombre === eq.marca);
     const matchedModel = modelos.find(m => m.id === eq.modelo_id || m.nombre === eq.modelo);
 
@@ -1015,6 +1018,28 @@ export const RackElevation: React.FC<RackElevationProps> = ({
     try {
       setSaving(true);
       setPortsInUseError(null);
+      setCodigoError(null);
+
+      const cleanCodigo = formData.codigo.trim();
+      if (!cleanCodigo) {
+        setCodigoError('El código identificador es obligatorio.');
+        setSaving(false);
+        return;
+      }
+
+      const { isUnique, existingMatch } = await checkUniqueDeviceCodigo(
+        'equipos',
+        cleanCodigo,
+        isEditing ? formData.id : null
+      );
+      if (!isUnique) {
+        setCodigoError(
+          `El código "${cleanCodigo}" ya está asignado a otro equipo (${existingMatch?.tipo || 'equipo'}). Usa un código único.`
+        );
+        setSaving(false);
+        return;
+      }
+
       const isSwitch = formData.tipo === 'switch';
       const isPatchPanel = formData.tipo === 'patch_panel';
       const isNvr = formData.tipo === 'nvr';
@@ -1114,10 +1139,12 @@ export const RackElevation: React.FC<RackElevationProps> = ({
     } catch (err: any) {
       console.error('Error saving equipment:', err);
       const errMsg = err?.message || err?.details || '';
-      if (errMsg && (errMsg.includes('en uso') || errMsg.includes('No se puede cambiar la cantidad de puertos') || errMsg.includes('puerto'))) {
+      if (err?.code === '23505' || errMsg.toLowerCase().includes('duplicate key') || errMsg.toLowerCase().includes('unique')) {
+        setCodigoError(`El código "${formData.codigo.trim()}" ya existe en otro equipo. Ingresa un código diferente.`);
+      } else if (errMsg && (errMsg.includes('en uso') || errMsg.includes('No se puede cambiar la cantidad de puertos') || errMsg.includes('puerto'))) {
         setPortsInUseError(errMsg);
       } else {
-        alert('Error al guardar equipo: ' + (errMsg || 'Verifique los campos'));
+        setCodigoError('Error al guardar equipo: ' + (errMsg || 'Verifique los campos'));
       }
     } finally {
       setSaving(false);
@@ -2782,10 +2809,23 @@ export const RackElevation: React.FC<RackElevationProps> = ({
                     type="text"
                     required
                     value={formData.codigo || ''}
-                    onChange={(e) => setFormData({ ...formData, codigo: e.target.value })}
+                    onChange={(e) => {
+                      setFormData({ ...formData, codigo: e.target.value });
+                      if (codigoError) setCodigoError(null);
+                    }}
                     placeholder="ej. SW-03, PP-02, PDU-01"
-                    className="w-full px-3 py-1.5 border border-slate-300 rounded font-mono focus:ring-1 focus:ring-blue-600 text-xs font-bold text-blue-700"
+                    className={`w-full px-3 py-1.5 border rounded font-mono focus:ring-1 text-xs font-bold ${
+                      codigoError
+                        ? 'border-rose-500 text-rose-700 bg-rose-50/40 focus:ring-rose-500'
+                        : 'border-slate-300 text-blue-700 focus:ring-blue-600'
+                    }`}
                   />
+                  {codigoError && (
+                    <p className="mt-1 text-[10px] text-rose-600 font-sans font-semibold flex items-center gap-1">
+                      <AlertCircle className="w-3 h-3 shrink-0" />
+                      <span>{codigoError}</span>
+                    </p>
+                  )}
                 </div>
               </div>
 

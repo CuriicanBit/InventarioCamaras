@@ -38,7 +38,7 @@ import {
   Info
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { cleanupDeviceConnectionsOnRetire, fetchAllRows, LifecycleItemRef } from '../utils/dataIntegrity';
+import { cleanupDeviceConnectionsOnRetire, fetchAllRows, checkUniqueDeviceCodigo, LifecycleItemRef } from '../utils/dataIntegrity';
 import { 
   Camara, 
   Equipo, 
@@ -152,6 +152,7 @@ export const InventoryList: React.FC<InventoryListProps> = ({
   const [selectedDetailItem, setSelectedDetailItem] = useState<UnifiedInventoryItem | null>(null);
   const [quickEditItem, setQuickEditItem] = useState<UnifiedInventoryItem | null>(null);
   const [quickEditForm, setQuickEditForm] = useState({
+    codigo: '',
     marca: '',
     modelo: '',
     direccion_ip: '',
@@ -159,6 +160,7 @@ export const InventoryList: React.FC<InventoryListProps> = ({
     estado_ciclo_vida: 'instalado',
     ubicacion_especifica: ''
   });
+  const [quickEditError, setQuickEditError] = useState<string | null>(null);
   const [isSavingQuickEdit, setIsSavingQuickEdit] = useState(false);
 
   // Deletion modals state
@@ -703,7 +705,9 @@ export const InventoryList: React.FC<InventoryListProps> = ({
   // Quick edit modal handler
   const handleOpenQuickEdit = (item: UnifiedInventoryItem) => {
     setQuickEditItem(item);
+    setQuickEditError(null);
     setQuickEditForm({
+      codigo: item.codigo !== 'S/C' ? item.codigo : '',
       marca: item.marca !== '-' ? item.marca : '',
       modelo: item.modelo !== '-' ? item.modelo : '',
       direccion_ip: item.ip !== '-' ? item.ip : '',
@@ -717,24 +721,45 @@ export const InventoryList: React.FC<InventoryListProps> = ({
     e.preventDefault();
     if (!quickEditItem) return;
 
+    const cleanCodigo = quickEditForm.codigo.trim();
+    if (!cleanCodigo) {
+      setQuickEditError('El código identificador es obligatorio.');
+      return;
+    }
+
     try {
       setIsSavingQuickEdit(true);
+      setQuickEditError(null);
       const table = quickEditItem.sourceType === 'camara' 
         ? 'camaras' 
         : quickEditItem.sourceType === 'punto_red'
         ? 'puntos_red'
         : 'equipos';
 
+      const { isUnique } = await checkUniqueDeviceCodigo(table, cleanCodigo, quickEditItem.id);
+      if (!isUnique) {
+        setQuickEditError(`El código "${cleanCodigo}" ya existe en otro registro. Ingresa un código único.`);
+        setIsSavingQuickEdit(false);
+        return;
+      }
+
       const updatePayload: Record<string, any> = {
-        marca: quickEditForm.marca.trim() || null,
-        modelo: quickEditForm.modelo.trim() || null,
-        direccion_ip: quickEditForm.direccion_ip.trim() || null,
+        codigo: cleanCodigo,
         estado_ciclo_vida: quickEditForm.estado_ciclo_vida,
-        ubicacion_especifica: quickEditForm.ubicacion_especifica.trim() || null,
       };
 
-      if (quickEditItem.sourceType === 'camara' || quickEditItem.sourceType === 'punto_red') {
+      if (table === 'equipos') {
+        updatePayload.marca = quickEditForm.marca.trim() || null;
+        updatePayload.modelo = quickEditForm.modelo.trim() || null;
+        updatePayload.ip_gestion = quickEditForm.direccion_ip.trim() || null;
+      } else {
+        updatePayload.direccion_ip = quickEditForm.direccion_ip.trim() || null;
         updatePayload.direccion_mac = quickEditForm.direccion_mac.trim() || null;
+        updatePayload.ubicacion_especifica = quickEditForm.ubicacion_especifica.trim() || null;
+        if (table === 'camaras') {
+          updatePayload.marca = quickEditForm.marca.trim() || null;
+          updatePayload.modelo = quickEditForm.modelo.trim() || null;
+        }
       }
 
       const { error } = await supabase
@@ -746,10 +771,15 @@ export const InventoryList: React.FC<InventoryListProps> = ({
 
       setQuickEditItem(null);
       await loadInventory();
-      setToastMessage(`Dispositivo ${quickEditItem.codigo} actualizado correctamente`);
+      setToastMessage(`Dispositivo ${cleanCodigo} actualizado correctamente`);
     } catch (err: any) {
       console.error('Error al guardar edición rápida:', err);
-      alert('Error al actualizar: ' + err.message);
+      const errMsg = err?.message || '';
+      if (err?.code === '23505' || errMsg.toLowerCase().includes('duplicate key') || errMsg.toLowerCase().includes('unique')) {
+        setQuickEditError(`El código "${cleanCodigo}" ya está asignado a otro dispositivo.`);
+      } else {
+        setQuickEditError('Error al actualizar: ' + (errMsg || 'Verifique los datos'));
+      }
     } finally {
       setIsSavingQuickEdit(false);
     }
@@ -1778,6 +1808,31 @@ export const InventoryList: React.FC<InventoryListProps> = ({
             </div>
 
             <form onSubmit={handleSaveQuickEdit} className="p-5 space-y-3 font-mono text-xs">
+              <div>
+                <label className="block text-[10px] uppercase text-slate-500 font-bold mb-1">Código Identificador *</label>
+                <input
+                  type="text"
+                  required
+                  value={quickEditForm.codigo}
+                  onChange={(e) => {
+                    setQuickEditForm(prev => ({ ...prev, codigo: e.target.value }));
+                    if (quickEditError) setQuickEditError(null);
+                  }}
+                  className={`w-full px-3 py-1.5 border rounded text-xs font-mono font-bold ${
+                    quickEditError
+                      ? 'border-rose-500 text-rose-700 bg-rose-50/40 focus:border-rose-500'
+                      : 'border-slate-300 text-blue-700 focus:border-blue-600'
+                  }`}
+                  placeholder="Ej. SW-01, PP-01, CAM-01"
+                />
+                {quickEditError && (
+                  <p className="mt-1 text-[10px] text-rose-600 font-sans font-semibold flex items-center gap-1">
+                    <AlertCircle className="w-3 h-3 shrink-0" />
+                    <span>{quickEditError}</span>
+                  </p>
+                )}
+              </div>
+
               <div>
                 <label className="block text-[10px] uppercase text-slate-500 font-bold mb-1">Marca</label>
                 <input

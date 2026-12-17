@@ -1166,3 +1166,47 @@ export async function repairIntegrityIssues(
 
   return { repairedCount, actions, errors };
 }
+
+/**
+ * Verifica que un código de equipo, cámara o punto de red no exista ya en la tabla correspondiente
+ * (comparación exacta sin distinguir mayúsculas/minúsculas, excluyendo el ID propio al editar).
+ */
+export async function checkUniqueDeviceCodigo(
+  table: 'equipos' | 'camaras' | 'puntos_red',
+  codigo: string,
+  excludeId?: string | null
+): Promise<{
+  isUnique: boolean;
+  existingMatch: { id: string; codigo: string; tipo?: string; rack_id?: string | null } | null;
+}> {
+  const clean = codigo.trim();
+  if (!clean) {
+    return { isUnique: false, existingMatch: null };
+  }
+
+  const selectCols = table === 'equipos' ? 'id, codigo, tipo, rack_id' : 'id, codigo';
+  const { data, error } = await supabase
+    .from(table)
+    .select(selectCols)
+    .ilike('codigo', clean)
+    .limit(25);
+
+  if (error) {
+    console.error(`Error validando unicidad de código en ${table}:`, error);
+    return { isUnique: true, existingMatch: null };
+  }
+
+  const normalized = clean.toLowerCase();
+  const match = (data || []).find(
+    (row: any) =>
+      row.id !== excludeId &&
+      typeof row.codigo === 'string' &&
+      row.codigo.trim().toLowerCase() === normalized
+  ) as { id: string; codigo: string; tipo?: string; rack_id?: string | null } | undefined;
+
+  return {
+    isUnique: !match,
+    existingMatch: match || null,
+  };
+}
+

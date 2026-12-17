@@ -40,7 +40,7 @@ import { parsePoePorts } from '../utils/poeUtils';
 import { AsociarServicioDialog } from './AsociarServicioDialog';
 import { DeviceBodegaDrawer } from './DeviceBodegaDrawer';
 import { ImportDevicesModal } from './ImportDevicesModal';
-import { deactivatePreviousLogicalConnections, fetchAllRows } from '../utils/dataIntegrity';
+import { deactivatePreviousLogicalConnections, fetchAllRows, checkUniqueDeviceCodigo } from '../utils/dataIntegrity';
 
 export const formatPoeEstandarShort = (val?: string | null): string => {
   if (!val) return '';
@@ -282,6 +282,12 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
   const [isDeviceBodegaOpen, setIsDeviceBodegaOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [bodegaKey, setBodegaKey] = useState(0);
+  const [renameEquipoModal, setRenameEquipoModal] = useState<{
+    equipo: Equipo;
+    newCodigo: string;
+    error: string | null;
+    saving: boolean;
+  } | null>(null);
   const showToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3800);
@@ -377,24 +383,105 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
       const loadedEquipos = eqData || [];
       const swIds = loadedEquipos.filter(e => e.tipo === 'switch').map(s => s.id);
       const ppIds = loadedEquipos.filter(e => e.tipo === 'patch_panel').map(p => p.id);
-      const swCodes = Array.from(new Set(loadedEquipos.filter(e => e.tipo === 'switch' && e.codigo).map(s => s.codigo)));
-      const ppCodes = Array.from(new Set(loadedEquipos.filter(e => e.tipo === 'patch_panel' && e.codigo).map(p => p.codigo)));
 
-      // Cargar v_mapeo_puertos_completo filtrado por los equipos de este rack (evita truncado/desfase por paginación global)
-      const [mapeoSwRes, mapeoPpRes, ppPortsRes] = await Promise.all([
-        swCodes.length > 0
-          ? supabase.from('v_mapeo_puertos_completo').select('*').in('switch_codigo', swCodes).range(0, 999)
-          : Promise.resolve({ data: [] as MapeoPuertoCompleto[] }),
-        ppCodes.length > 0
-          ? supabase.from('v_mapeo_puertos_completo').select('*').in('patch_panel_codigo', ppCodes).range(0, 999)
-          : Promise.resolve({ data: [] as MapeoPuertoCompleto[] }),
-        ppIds.length > 0
-          ? supabase.from('puertos_patch_panel').select('id, patch_panel_id, numero_puerto').in('patch_panel_id', ppIds).range(0, 999)
-          : Promise.resolve({ data: [] as Array<{ id: string; patch_panel_id: string; numero_puerto: number }> })
+      // Cargar puertos reales de los switches y patch panels de ESTE rack (paginando si supera 1000 filas)
+      const fetchTableByEquipoIds = async <T,>(table: string, col: string, ids: string[], selectCols: string): Promise<T[]> => {
+        if (ids.length === 0) return [];
+        const all: T[] = [];
+        const PAGE = 1000;
+        let from = 0;
+        while (true) {
+          const { data, error } = await supabase
+            .from(table)
+            .select(selectCols)
+            .in(col, ids)
+            .range(from, from + PAGE - 1);
+          if (error) {
+            console.error(`Error loading ${table}:`, error);
+            break;
+          }
+          const batch = (data || []) as T[];
+          all.push(...batch);
+          if (batch.length < PAGE) break;
+          from += PAGE;
+        }
+        return all;
+      };
+
+      const [ppPortsData, psRawData, spOccupancyData] = await Promise.all([
+        fetchTableByEquipoIds<{ id: string; patch_panel_id: string; numero_puerto: number }>(
+          'puertos_patch_panel',
+          'patch_panel_id',
+          ppIds,
+          'id, patch_panel_id, numero_puerto'
+        ),
+        swIds.length > 0
+          ? supabase
+              .from('puertos_switch')
+              .select('*, vlan_rel:vlans!vlan_id(*)')
+              .in('switch_id', swIds)
+              .order('numero_puerto', { ascending: true })
+              .range(0, 999)
+              .then(r => r.data || [])
+          : Promise.resolve([] as any[]),
+        swIds.length > 0
+          ? supabase
+              .from('v_puertos_switch_ocupacion')
+              .select('*')
+              .in('switch_id', swIds)
+              .range(0, 999)
+              .then(r => r.data || [])
+          : Promise.resolve([] as any[])
+      ]);
+
+      const swPortIds = Array.from(new Set([
+        ...psRawData.map((p: any) => p.id),
+        ...spOccupancyData.map((o: any) => o.puerto_switch_id)
+      ].filter(Boolean)));
+      const ppPortIds = Array.from(new Set(ppPortsData.map(p => p.id).filter(Boolean)));
+
+      const swPortIdToSwitchId = new Map<string, string>();
+      psRawData.forEach((p: any) => {
+        if (p.id && p.switch_id) swPortIdToSwitchId.set(p.id, p.switch_id);
+      });
+      spOccupancyData.forEach((o: any) => {
+        if (o.puerto_switch_id && o.switch_id && !swPortIdToSwitchId.has(o.puerto_switch_id)) {
+          swPortIdToSwitchId.set(o.puerto_switch_id, o.switch_id);
+        }
+      });
+
+      const ppPortIdToPatchPanelId = new Map<string, string>();
+      ppPortsData.forEach((p) => {
+        if (p.id && p.patch_panel_id) ppPortIdToPatchPanelId.set(p.id, p.patch_panel_id);
+      });
+
+      // Consultar v_mapeo_puertos_completo por IDs exactos de puerto (evita colisiones entre equipos con codigo '00000' o 'SW000' en el mismo rack o en otros racks)
+      const fetchMapeoByPortIds = async (col: 'puerto_switch_id' | 'puerto_patch_panel_id', ids: string[]): Promise<MapeoPuertoCompleto[]> => {
+        if (ids.length === 0) return [];
+        const CHUNK = 80;
+        const chunks: string[][] = [];
+        for (let i = 0; i < ids.length; i += CHUNK) {
+          chunks.push(ids.slice(i, i + CHUNK));
+        }
+        const results = await Promise.all(
+          chunks.map(chunk =>
+            supabase
+              .from('v_mapeo_puertos_completo')
+              .select('*')
+              .in(col, chunk)
+              .range(0, 999)
+          )
+        );
+        return results.flatMap(r => (r.data || []) as MapeoPuertoCompleto[]);
+      };
+
+      const [mapeoSwRows, mapeoPpRows] = await Promise.all([
+        fetchMapeoByPortIds('puerto_switch_id', swPortIds),
+        fetchMapeoByPortIds('puerto_patch_panel_id', ppPortIds)
       ]);
 
       const mapeoDedup = new Map<string, MapeoPuertoCompleto>();
-      [...(mapeoSwRes.data || []), ...(mapeoPpRes.data || [])].forEach((m: MapeoPuertoCompleto) => {
+      [...mapeoSwRows, ...mapeoPpRows].forEach((m: MapeoPuertoCompleto) => {
         const key = [
           m.tramo_cross_connect_id || '',
           m.tramo_horizontal_id || '',
@@ -410,7 +497,7 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
       const conexionById = new Map(activeConexiones.map((cl: any) => [cl.id, cl]));
       setEquipos(loadedEquipos);
       setMapeoPuertos(loadedMapeo);
-      setRawPatchPanelPorts(ppPortsRes.data || []);
+      setRawPatchPanelPorts(ppPortsData);
       setRawCrossConnects(activeCrossConnectsData || []);
       setRawHorizontals(activeHorizontalsData || []);
       setRawActiveConexiones(activeConexiones);
@@ -428,6 +515,17 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
             (clMatch?.dispositivo_id ? realCams.find(c => c.id === clMatch.dispositivo_id) : undefined) ||
             realCams.find(c => c.codigo?.trim().toLowerCase() === cleanMCode);
 
+          const resolvedSwitchId =
+            (m.puerto_switch_id ? swPortIdToSwitchId.get(m.puerto_switch_id) : undefined) ||
+            (!m.puerto_switch_id && m.switch_codigo ? loadedEquipos.find(e => e.tipo === 'switch' && e.codigo === m.switch_codigo)?.id : undefined) ||
+            matchReal?.switch_id ||
+            null;
+          const resolvedPpId =
+            (m.puerto_patch_panel_id ? ppPortIdToPatchPanelId.get(m.puerto_patch_panel_id) : undefined) ||
+            (!m.puerto_patch_panel_id && m.patch_panel_codigo ? loadedEquipos.find(e => e.tipo === 'patch_panel' && e.codigo === m.patch_panel_codigo)?.id : undefined) ||
+            matchReal?.patch_panel_id ||
+            null;
+
           return {
             ...(matchReal || {}),
             id: matchReal?.id || clMatch?.dispositivo_id || m.conexion_logica_id || m.dispositivo_codigo!,
@@ -437,8 +535,8 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
             estado: matchReal?.estado || (m.dispositivo_estado as any) || 'operativa',
             ubicacion_especifica: matchReal?.ubicacion_especifica || m.roseta_ubicacion || null,
             puerto_switch: m.switch_puerto_numero ? String(m.switch_puerto_numero) : (matchReal?.puerto_switch ?? null),
-            switch_id: loadedEquipos.find(e => e.codigo === m.switch_codigo)?.id || matchReal?.switch_id || null,
-            patch_panel_id: loadedEquipos.find(e => e.codigo === m.patch_panel_codigo)?.id || matchReal?.patch_panel_id || null,
+            switch_id: resolvedSwitchId,
+            patch_panel_id: resolvedPpId,
             puerto_patch: m.patch_panel_puerto_numero ?? matchReal?.puerto_patch ?? null,
             marca: matchReal?.marca || null,
             modelo: matchReal?.modelo || null,
@@ -465,6 +563,17 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
             (clMatch?.dispositivo_id ? realPtos.find(p => p.id === clMatch.dispositivo_id) : undefined) ||
             realPtos.find(p => p.codigo?.trim().toLowerCase() === cleanMCode);
 
+          const resolvedSwitchId =
+            (m.puerto_switch_id ? swPortIdToSwitchId.get(m.puerto_switch_id) : undefined) ||
+            (!m.puerto_switch_id && m.switch_codigo ? loadedEquipos.find(e => e.tipo === 'switch' && e.codigo === m.switch_codigo)?.id : undefined) ||
+            matchReal?.switch_id ||
+            null;
+          const resolvedPpId =
+            (m.puerto_patch_panel_id ? ppPortIdToPatchPanelId.get(m.puerto_patch_panel_id) : undefined) ||
+            (!m.puerto_patch_panel_id && m.patch_panel_codigo ? loadedEquipos.find(e => e.tipo === 'patch_panel' && e.codigo === m.patch_panel_codigo)?.id : undefined) ||
+            matchReal?.patch_panel_id ||
+            null;
+
           return {
             ...(matchReal || {}),
             id: matchReal?.id || clMatch?.dispositivo_id || m.conexion_logica_id || m.dispositivo_codigo!,
@@ -474,8 +583,8 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
             tipo_punto: matchReal?.tipo_punto || (m.dispositivo_tipo === 'access_point' ? 'wifi_ap' : 'datos_funcionario'),
             ubicacion_especifica: matchReal?.ubicacion_especifica || m.roseta_ubicacion || null,
             puerto_switch_id: matchReal?.puerto_switch_id || m.puerto_switch_id,
-            switch_id: loadedEquipos.find(e => e.codigo === m.switch_codigo)?.id || matchReal?.switch_id || null,
-            patch_panel_id: loadedEquipos.find(e => e.codigo === m.patch_panel_codigo)?.id || matchReal?.patch_panel_id || null,
+            switch_id: resolvedSwitchId,
+            patch_panel_id: resolvedPpId,
             puerto_patch: m.patch_panel_puerto_numero ?? matchReal?.puerto_patch ?? null,
             categoria_cable: matchReal?.categoria_cable || 'cat6',
             direccion_ip: matchReal?.direccion_ip || null,
@@ -492,26 +601,13 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
 
       let spDataLoaded: any[] = [];
       if (swIds.length > 0) {
-        // Carga puertos_switch con JOIN a la tabla vlans vía vlan_id
-        const [psRes, spOccupancyRes] = await Promise.all([
-          supabase
-            .from('puertos_switch')
-            .select('*, vlan_rel:vlans!vlan_id(*)')
-            .in('switch_id', swIds)
-            .order('numero_puerto', { ascending: true }),
-          supabase
-            .from('v_puertos_switch_ocupacion')
-            .select('*')
-            .in('switch_id', swIds)
-        ]);
-
         const occMap: Record<string, any> = {};
-        (spOccupancyRes.data || []).forEach(o => {
+        spOccupancyData.forEach((o: any) => {
           occMap[`${o.switch_id}_${o.numero_puerto}`] = o;
         });
 
-        if (psRes.data && psRes.data.length > 0) {
-          spDataLoaded = psRes.data.map(p => {
+        if (psRawData && psRawData.length > 0) {
+          spDataLoaded = psRawData.map((p: any) => {
             const occ = occMap[`${p.switch_id}_${p.numero_puerto}`];
             const vlan = p.vlan_rel;
             return {
@@ -530,7 +626,7 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
             };
           });
         } else {
-          spDataLoaded = spOccupancyRes.data || [];
+          spDataLoaded = spOccupancyData;
         }
         setSwitchPortsOccupation(spDataLoaded);
       } else {
@@ -708,17 +804,26 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
     return Array.from(seen.values()).sort((a, b) => a.numero - b.numero);
   }, [switchPortsOccupation, vlansList]);
 
-  // Fast lookup maps for v_mapeo_puertos_completo by port key
+  // Fast lookup maps for v_mapeo_puertos_completo by exact port key
   const { switchMapeoMap, patchPanelMapeoMap } = useMemo(() => {
     const swMap: Record<string, MapeoPuertoCompleto> = {};
     const ppMap: Record<string, MapeoPuertoCompleto> = {};
+    const swPortById = new Map(switchPortsOccupation.map(sp => [sp.puerto_switch_id, sp]));
+    const ppPortById = new Map(rawPatchPanelPorts.map(pp => [pp.id, pp]));
 
     mapeoPuertos.forEach((rawM) => {
-      const swEq = rawM.switch_codigo ? equipos.find(e => e.codigo === rawM.switch_codigo || e.id === rawM.switch_codigo) : undefined;
-      const ppEq = rawM.patch_panel_codigo ? equipos.find(e => e.codigo === rawM.patch_panel_codigo || e.id === rawM.patch_panel_codigo) : undefined;
+      const swPortMatch = rawM.puerto_switch_id ? swPortById.get(rawM.puerto_switch_id) : undefined;
+      const ppPortMatch = rawM.puerto_patch_panel_id ? ppPortById.get(rawM.puerto_patch_panel_id) : undefined;
+
+      const swEq = rawM.puerto_switch_id
+        ? (swPortMatch ? equipos.find(e => e.id === swPortMatch.switch_id && e.tipo === 'switch') : undefined)
+        : (rawM.switch_codigo ? equipos.find(e => e.tipo === 'switch' && (e.id === rawM.switch_codigo || e.codigo === rawM.switch_codigo)) : undefined);
+      const ppEq = rawM.puerto_patch_panel_id
+        ? (ppPortMatch ? equipos.find(e => e.id === ppPortMatch.patch_panel_id && e.tipo === 'patch_panel') : undefined)
+        : (rawM.patch_panel_codigo ? equipos.find(e => e.tipo === 'patch_panel' && (e.id === rawM.patch_panel_codigo || e.codigo === rawM.patch_panel_codigo)) : undefined);
 
       // Si el mapeo apunta a un switch que ya no existe en este rack (bodega/baja), omitir el extremo del switch fantasma
-      const hasGhostSwitch = Boolean(rawM.switch_codigo && !swEq);
+      const hasGhostSwitch = Boolean((rawM.puerto_switch_id || rawM.switch_codigo) && !swEq);
       const m: MapeoPuertoCompleto = hasGhostSwitch
         ? {
             ...rawM,
@@ -730,37 +835,44 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
           }
         : rawM;
 
-      if (swEq && m.switch_puerto_numero) {
-        swMap[makePortKey(swEq.id, m.switch_puerto_numero)] = m;
-      }
-      if (m.switch_codigo && m.switch_puerto_numero) {
-        swMap[`${m.switch_codigo}:${m.switch_puerto_numero}`] = m;
+      const swNum = swPortMatch?.numero_puerto ?? m.switch_puerto_numero;
+      if (swEq && swNum) {
+        swMap[makePortKey(swEq.id, swNum)] = m;
       }
 
-      if (m.patch_panel_codigo && m.patch_panel_puerto_numero && ppEq) {
-        ppMap[makePortKey(ppEq.id, m.patch_panel_puerto_numero)] = m;
-        ppMap[`${m.patch_panel_codigo}:${m.patch_panel_puerto_numero}`] = m;
+      const ppNum = ppPortMatch?.numero_puerto ?? m.patch_panel_puerto_numero;
+      if (ppEq && ppNum) {
+        ppMap[makePortKey(ppEq.id, ppNum)] = m;
       }
     });
 
     return { switchMapeoMap: swMap, patchPanelMapeoMap: ppMap };
-  }, [mapeoPuertos, equipos]);
+  }, [mapeoPuertos, equipos, switchPortsOccupation, rawPatchPanelPorts]);
 
-  // Cross-connect connections calculation (consuming v_mapeo_puertos_completo)
+  // Cross-connect connections calculation (consuming v_mapeo_puertos_completo + tramo_cross_connect)
   const { connections, patchPortToEntity, switchPortToEntity } = useMemo(() => {
     const conns: CrossConnectCable[] = [];
     const ppMap: Record<string, PortEntity> = {};
     const swMap: Record<string, PortEntity> = {};
+    const swPortById = new Map(switchPortsOccupation.map(sp => [sp.puerto_switch_id, sp]));
+    const ppPortById = new Map(rawPatchPanelPorts.map(pp => [pp.id, pp]));
 
-    // 1. Process v_mapeo_puertos_completo entries
+    // 1. Process v_mapeo_puertos_completo entries (resolved strictly via UUIDs when present)
     mapeoPuertos.forEach((rawM) => {
-      const swEquipo = rawM.switch_codigo ? equipos.find(e => e.codigo === rawM.switch_codigo || e.id === rawM.switch_codigo) : undefined;
-      const ppEquipo = rawM.patch_panel_codigo ? equipos.find(e => e.codigo === rawM.patch_panel_codigo || e.id === rawM.patch_panel_codigo) : null;
+      const swPortMatch = rawM.puerto_switch_id ? swPortById.get(rawM.puerto_switch_id) : undefined;
+      const ppPortMatch = rawM.puerto_patch_panel_id ? ppPortById.get(rawM.puerto_patch_panel_id) : undefined;
+
+      const swEquipo = rawM.puerto_switch_id
+        ? (swPortMatch ? equipos.find(e => e.id === swPortMatch.switch_id && e.tipo === 'switch') : undefined)
+        : (rawM.switch_codigo ? equipos.find(e => e.tipo === 'switch' && (e.id === rawM.switch_codigo || e.codigo === rawM.switch_codigo)) : undefined);
+      const ppEquipo = rawM.puerto_patch_panel_id
+        ? (ppPortMatch ? equipos.find(e => e.id === ppPortMatch.patch_panel_id && e.tipo === 'patch_panel') : null)
+        : (rawM.patch_panel_codigo ? equipos.find(e => e.tipo === 'patch_panel' && (e.id === rawM.patch_panel_codigo || e.codigo === rawM.patch_panel_codigo)) : null);
 
       // Si ninguno de los equipos pertenece a este rack, omitir
       if (!swEquipo && !ppEquipo) return;
 
-      const hasGhostSwitch = Boolean(rawM.switch_codigo && !swEquipo);
+      const hasGhostSwitch = Boolean((rawM.puerto_switch_id || rawM.switch_codigo) && !swEquipo);
       const m: MapeoPuertoCompleto = hasGhostSwitch
         ? {
             ...rawM,
@@ -775,50 +887,53 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
           }
         : rawM;
 
-        const hasActiveCrossConnect = Boolean(m.tramo_cross_connect_id && m.cross_connect_estado !== 'inactivo');
-        const isOcupado = m.estado_visual_puerto === 'ocupado_con_dispositivo';
-        const isEnlaceVacio = m.estado_visual_puerto === 'enlace_vacio' || (!isOcupado && hasActiveCrossConnect);
+      const swNum = swPortMatch?.numero_puerto ?? m.switch_puerto_numero;
+      const ppNum = ppPortMatch?.numero_puerto ?? m.patch_panel_puerto_numero;
 
-        const cleanDevCode = m.dispositivo_codigo?.trim().toLowerCase();
-        const matchingCam = cleanDevCode ? camaras.find(c => c.codigo?.trim().toLowerCase() === cleanDevCode) : undefined;
-        const matchingPunto = cleanDevCode ? puntosRed.find(p => p.codigo?.trim().toLowerCase() === cleanDevCode) : undefined;
+      const hasActiveCrossConnect = Boolean(m.tramo_cross_connect_id && m.cross_connect_estado !== 'inactivo');
+      const isOcupado = m.estado_visual_puerto === 'ocupado_con_dispositivo';
+      const isEnlaceVacio = m.estado_visual_puerto === 'enlace_vacio' || (!isOcupado && hasActiveCrossConnect);
 
-        const entity: PortEntity = {
-          tipo: isEnlaceVacio ? 'enlace_vacio' : (m.dispositivo_tipo || 'dispositivo'),
-          camara: matchingCam,
-          punto: matchingPunto,
-          codigo: m.dispositivo_codigo || (m.roseta_codigo ? `Roseta ${m.roseta_codigo}` : (isEnlaceVacio ? 'Enlace Vacío' : '')),
-          subtitulo: m.roseta_ubicacion || (m.roseta_codigo ? `Roseta: ${m.roseta_codigo}` : undefined),
-          rosetaCodigo: m.roseta_codigo,
-          estadoVisual: isEnlaceVacio && m.estado_visual_puerto === 'puerto_libre' ? 'enlace_vacio' : m.estado_visual_puerto,
-          mapeo: m
-        };
+      const cleanDevCode = m.dispositivo_codigo?.trim().toLowerCase();
+      const matchingCam = cleanDevCode ? camaras.find(c => c.codigo?.trim().toLowerCase() === cleanDevCode) : undefined;
+      const matchingPunto = cleanDevCode ? puntosRed.find(p => p.codigo?.trim().toLowerCase() === cleanDevCode) : undefined;
 
-      if (swEquipo && m.switch_puerto_numero) {
-        const swKey = makePortKey(swEquipo.id, m.switch_puerto_numero);
+      const entity: PortEntity = {
+        tipo: isEnlaceVacio ? 'enlace_vacio' : (m.dispositivo_tipo || 'dispositivo'),
+        camara: matchingCam,
+        punto: matchingPunto,
+        codigo: m.dispositivo_codigo || (m.roseta_codigo ? `Roseta ${m.roseta_codigo}` : (isEnlaceVacio ? 'Enlace Vacío' : '')),
+        subtitulo: m.roseta_ubicacion || (m.roseta_codigo ? `Roseta: ${m.roseta_codigo}` : undefined),
+        rosetaCodigo: m.roseta_codigo,
+        estadoVisual: isEnlaceVacio && m.estado_visual_puerto === 'puerto_libre' ? 'enlace_vacio' : m.estado_visual_puerto,
+        mapeo: m
+      };
+
+      if (swEquipo && swNum) {
+        const swKey = makePortKey(swEquipo.id, swNum);
         if (isOcupado || isEnlaceVacio || hasActiveCrossConnect) {
           swMap[swKey] = entity;
         }
       }
 
-      if (ppEquipo && m.patch_panel_puerto_numero) {
-        const ppKey = makePortKey(ppEquipo.id, m.patch_panel_puerto_numero);
+      if (ppEquipo && ppNum) {
+        const ppKey = makePortKey(ppEquipo.id, ppNum);
         if (isOcupado || isEnlaceVacio || hasActiveCrossConnect) {
           ppMap[ppKey] = entity;
         }
       }
 
       // Cable físico entre patch panel y switch
-      if (swEquipo && ppEquipo && m.patch_panel_puerto_numero && m.switch_puerto_numero && (isOcupado || isEnlaceVacio || hasActiveCrossConnect)) {
-        const swKey = makePortKey(swEquipo.id, m.switch_puerto_numero);
-        const ppKey = makePortKey(ppEquipo.id, m.patch_panel_puerto_numero);
+      if (swEquipo && ppEquipo && ppNum && swNum && (isOcupado || isEnlaceVacio || hasActiveCrossConnect)) {
+        const swKey = makePortKey(swEquipo.id, swNum);
+        const ppKey = makePortKey(ppEquipo.id, ppNum);
         const alreadyInConns = conns.some(c =>
-          (c.patchPanelId === ppEquipo.id && c.patchPort === m.patch_panel_puerto_numero) ||
-          (c.switchId === swEquipo.id && c.switchPortNum === m.switch_puerto_numero) ||
+          (c.patchPanelId === ppEquipo.id && c.patchPort === ppNum) ||
+          (c.switchId === swEquipo.id && c.switchPortNum === swNum) ||
           (makePortKey(c.switchId, c.switchPortNum) === swKey && makePortKey(c.patchPanelId, c.patchPort) === ppKey)
         );
         if (!alreadyInConns) {
-          const cableId = m.tramo_cross_connect_id || `conn-${swEquipo.id}-${m.switch_puerto_numero}-${ppEquipo.id}-${m.patch_panel_puerto_numero}`;
+          const cableId = m.tramo_cross_connect_id || `conn-${swEquipo.id}-${swNum}-${ppEquipo.id}-${ppNum}`;
 
           conns.push({
             id: cableId,
@@ -830,10 +945,10 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
               ? (m.roseta_codigo ? `Roseta ${m.roseta_codigo}` : 'Enlace sin dispositivo')
               : (m.dispositivo_tipo === 'camara' ? 'Cámara CCTV' : (m.dispositivo_tipo === 'access_point' ? 'WiFi AP' : 'Datos Funcionario')),
             patchPanelId: ppEquipo.id,
-            patchPort: m.patch_panel_puerto_numero,
+            patchPort: ppNum,
             switchId: swEquipo.id,
-            switchPortNum: m.switch_puerto_numero,
-            switchPortLabel: `Fa0/${m.switch_puerto_numero}`,
+            switchPortNum: swNum,
+            switchPortLabel: `Fa0/${swNum}`,
             color: isEnlaceVacio ? '#64748b' : (m.vlan_color || CABLE_PALETTE[conns.length % CABLE_PALETTE.length]),
             mapeo: m
           });
@@ -842,8 +957,6 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
     });
 
     // 1.5 Reconciliación directa desde tramo_cross_connect y tramo_horizontal (cubre enlaces "Solo Cable" o filas omitidas por la vista)
-    const swPortById = new Map(switchPortsOccupation.map(sp => [sp.puerto_switch_id, sp]));
-    const ppPortById = new Map(rawPatchPanelPorts.map(pp => [pp.id, pp]));
     const thByPpPortId = new Map(rawHorizontals.map(th => [th.puerto_patch_panel_id, th]));
     const clByRosetaId = new Map(rawActiveConexiones.map(cl => [cl.roseta_id, cl]));
     const rosetaById = new Map(rosetasList.map((r: any) => [r.id, r]));
@@ -853,8 +966,8 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
       const ppPort = ppPortById.get(tc.puerto_patch_panel_id);
       if (!swPort || !ppPort) return;
 
-      const swEquipo = equipos.find(e => e.id === swPort.switch_id);
-      const ppEquipo = equipos.find(e => e.id === ppPort.patch_panel_id);
+      const swEquipo = equipos.find(e => e.id === swPort.switch_id && e.tipo === 'switch');
+      const ppEquipo = equipos.find(e => e.id === ppPort.patch_panel_id && e.tipo === 'patch_panel');
       if (!swEquipo || !ppEquipo) return;
 
       const swKey = makePortKey(swEquipo.id, swPort.numero_puerto);
@@ -964,7 +1077,12 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
         if (!swMap[swKey]) swMap[swKey] = entity;
       }
 
+      const hasValidPpInRack = Boolean(cam.patch_panel_id && equipos.some(e => e.id === cam.patch_panel_id && e.tipo === 'patch_panel'));
+      const hasValidSwInRack = Boolean(cam.switch_id && equipos.some(e => e.id === cam.switch_id && e.tipo === 'switch'));
+
       if (
+        hasValidPpInRack &&
+        hasValidSwInRack &&
         cam.patch_panel_id && 
         cam.puerto_patch && 
         cam.switch_id && 
@@ -1029,7 +1147,12 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
         if (!swMap[swKey]) swMap[swKey] = entity;
       }
 
+      const hasValidPpInRack = Boolean(punto.patch_panel_id && equipos.some(e => e.id === punto.patch_panel_id && e.tipo === 'patch_panel'));
+      const hasValidSwInRack = Boolean(effectiveSwitchId && equipos.some(e => e.id === effectiveSwitchId && e.tipo === 'switch'));
+
       if (
+        hasValidPpInRack &&
+        hasValidSwInRack &&
         punto.patch_panel_id && 
         punto.puerto_patch && 
         effectiveSwitchId && 
@@ -1221,24 +1344,6 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
       }
     });
 
-    if (connections.length > 0 && Object.keys(newPaths).length === 0) {
-      const firstConn = connections[0];
-      const firstSrcKey = makePortKey(firstConn.patchPanelId, firstConn.patchPort);
-      const firstDstKey = makePortKey(firstConn.switchId, firstConn.switchPortNum);
-      console.warn('[CablesDebug] connections > 0 pero 0 rutas calculadas:', {
-        connectionsCount: connections.length,
-        firstConnId: firstConn.id,
-        firstSrcKey,
-        firstDstKey,
-        hasSrcRef: Boolean(portDomRefs.current[firstSrcKey]),
-        hasDstRef: Boolean(portDomRefs.current[firstDstKey]),
-        hasSrcDom: Boolean(container.querySelector(`[data-port-key="${firstSrcKey}"]`)),
-        hasDstDom: Boolean(container.querySelector(`[data-port-key="${firstDstKey}"]`)),
-        domButtonsCount: container.querySelectorAll('[data-port-key]').length,
-        sampleDomKeys: Array.from(container.querySelectorAll('[data-port-key]')).slice(0, 6).map(el => el.getAttribute('data-port-key'))
-      });
-    }
-
     const sig =
       Object.entries(newPaths).map(([k, v]) => `${k}:${v.d}`).join('|') +
       '::' +
@@ -1424,8 +1529,8 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
     }
 
     const clickPortMapeo = isPatch
-      ? (patchPanelMapeoMap[key] || patchPanelMapeoMap[`${equipo.codigo}:${portNum}`])
-      : (switchMapeoMap[key] || switchMapeoMap[`${equipo.codigo}:${portNum}`]);
+      ? patchPanelMapeoMap[key]
+      : switchMapeoMap[key];
 
     if (selectedPort?.equipoId === equipo.id && selectedPort?.portNum === portNum) {
       setSelectedPort(null);
@@ -3068,10 +3173,10 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
     const conn = findConnectionForPort(eq.id, pNum);
     const nvrUplink = findNvrForPort(eq.id, pNum);
 
-    // Obtener mapeo directo desde v_mapeo_puertos_completo
+    // Obtener mapeo directo desde v_mapeo_puertos_completo por clave exacta de equipo+puerto
     const portMapeo = isSwitch
-      ? (switchMapeoMap[key] || switchMapeoMap[`${eq.codigo}:${pNum}`])
-      : (patchPanelMapeoMap[key] || patchPanelMapeoMap[`${eq.codigo}:${pNum}`]);
+      ? switchMapeoMap[key]
+      : patchPanelMapeoMap[key];
 
     // Determinar estado_visual_puerto según la vista v_mapeo_puertos_completo
     // Determinar estado_visual_puerto según la vista v_mapeo_puertos_completo o dispositivos asociados
@@ -4242,6 +4347,22 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
                               <span className="font-mono font-bold text-xs tracking-tight text-white">
                                 {eq.codigo}
                               </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setRenameEquipoModal({
+                                    equipo: eq,
+                                    newCodigo: eq.codigo || '',
+                                    error: null,
+                                    saving: false,
+                                  });
+                                }}
+                                className="p-1 rounded text-slate-400 hover:text-white hover:bg-slate-700/80 transition-colors cursor-pointer"
+                                title={`Cambiar código de ${eq.codigo}`}
+                              >
+                                <Edit className="w-3 h-3" />
+                              </button>
                               <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded font-semibold uppercase ${
                                 isSwitch 
                                   ? 'bg-emerald-900/60 text-emerald-300 border border-emerald-700' 
@@ -4474,6 +4595,22 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
                                     <span className="font-mono font-bold text-xs text-white">
                                       {nvr.codigo}
                                     </span>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setRenameEquipoModal({
+                                          equipo: nvr,
+                                          newCodigo: nvr.codigo || '',
+                                          error: null,
+                                          saving: false,
+                                        });
+                                      }}
+                                      className="p-0.5 rounded text-slate-400 hover:text-white hover:bg-slate-700/80 transition-colors cursor-pointer"
+                                      title={`Cambiar código de ${nvr.codigo}`}
+                                    >
+                                      <Edit className="w-3 h-3" />
+                                    </button>
                                     <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-indigo-900/60 text-indigo-300 border border-indigo-700 font-semibold">
                                       NVR
                                     </span>
@@ -5177,11 +5314,19 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
                     onClick={() => {
                       if (selectedPort.puntoRed) {
                         const isPatch = selectedPort.tipo === 'patch_panel';
+                        const ppFromMapeo = selectedPort.mapeo?.puerto_patch_panel_id
+                          ? rawPatchPanelPorts.find(p => p.id === selectedPort.mapeo?.puerto_patch_panel_id)?.patch_panel_id
+                          : undefined;
+                        const swFromMapeo = selectedPort.mapeo?.puerto_switch_id
+                          ? switchPortsOccupation.find(s => s.puerto_switch_id === selectedPort.mapeo?.puerto_switch_id)?.switch_id
+                          : undefined;
                         const targetPpId = selectedPort.puntoRed.patch_panel_id 
-                          || equipos.find(e => e.codigo === selectedPort.mapeo?.patch_panel_codigo)?.id 
+                          || ppFromMapeo
+                          || equipos.find(e => e.tipo === 'patch_panel' && e.codigo === selectedPort.mapeo?.patch_panel_codigo)?.id 
                           || (isPatch ? selectedPort.equipoId : '');
                         const targetSwId = selectedPort.puntoRed.switch_id 
-                          || equipos.find(e => e.codigo === selectedPort.mapeo?.switch_codigo)?.id 
+                          || swFromMapeo
+                          || equipos.find(e => e.tipo === 'switch' && e.codigo === selectedPort.mapeo?.switch_codigo)?.id 
                           || (!isPatch ? selectedPort.equipoId : '');
 
                         setNuevoPuntoCodigo(selectedPort.puntoRed.codigo);
@@ -5569,6 +5714,154 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
           setBodegaKey(k => k + 1);
         }}
       />
+
+      {/* Modal para Cambiar Código de Equipo Existente */}
+      {renameEquipoModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 max-w-md w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Edit className="w-4 h-4 text-blue-400" />
+                <span className="font-mono font-bold text-sm">Cambiar Código de Equipo</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => !renameEquipoModal.saving && setRenameEquipoModal(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!renameEquipoModal) return;
+                const cleanCodigo = renameEquipoModal.newCodigo.trim();
+                if (!cleanCodigo) {
+                  setRenameEquipoModal(prev => prev ? { ...prev, error: 'El código identificador es obligatorio.' } : null);
+                  return;
+                }
+
+                setRenameEquipoModal(prev => prev ? { ...prev, saving: true, error: null } : null);
+                try {
+                  const { isUnique, existingMatch } = await checkUniqueDeviceCodigo(
+                    'equipos',
+                    cleanCodigo,
+                    renameEquipoModal.equipo.id
+                  );
+                  if (!isUnique) {
+                    setRenameEquipoModal(prev =>
+                      prev
+                        ? {
+                            ...prev,
+                            saving: false,
+                            error: `El código "${cleanCodigo}" ya pertenece a otro equipo (${existingMatch?.tipo || 'equipo'}). Ingresa uno único.`,
+                          }
+                        : null
+                    );
+                    return;
+                  }
+
+                  const { error } = await supabase
+                    .from('equipos')
+                    .update({ codigo: cleanCodigo })
+                    .eq('id', renameEquipoModal.equipo.id);
+                  if (error) throw error;
+
+                  const oldCode = renameEquipoModal.equipo.codigo;
+                  setRenameEquipoModal(null);
+                  showToast(`Código actualizado: ${oldCode} → ${cleanCodigo}`, 'success');
+                  await loadRackData();
+                  scheduleCableRecalc();
+                } catch (err: any) {
+                  const msg = err?.message || '';
+                  const isDup = err?.code === '23505' || msg.toLowerCase().includes('duplicate key') || msg.toLowerCase().includes('unique');
+                  setRenameEquipoModal(prev =>
+                    prev
+                      ? {
+                          ...prev,
+                          saving: false,
+                          error: isDup
+                            ? `El código "${cleanCodigo}" ya está registrado en otro equipo.`
+                            : `Error al actualizar código: ${msg || 'Intente nuevamente'}`,
+                        }
+                      : null
+                  );
+                }
+              }}
+              className="p-5 space-y-4 font-mono text-xs"
+            >
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-slate-500 font-sans">Tipo de equipo:</span>
+                  <span className="font-bold uppercase text-slate-800">{renameEquipoModal.equipo.tipo}</span>
+                </div>
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-slate-500 font-sans">Código actual:</span>
+                  <span className="font-bold text-slate-700">{renameEquipoModal.equipo.codigo}</span>
+                </div>
+                {(renameEquipoModal.equipo.marca_rel?.nombre || renameEquipoModal.equipo.marca || renameEquipoModal.equipo.modelo_rel?.nombre || renameEquipoModal.equipo.modelo) && (
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-slate-500 font-sans">Modelo:</span>
+                    <span className="text-slate-600 truncate max-w-[220px]">
+                      {renameEquipoModal.equipo.marca_rel?.nombre || renameEquipoModal.equipo.marca || ''}{' '}
+                      {renameEquipoModal.equipo.modelo_rel?.nombre || renameEquipoModal.equipo.modelo || ''}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-slate-700 font-semibold mb-1 font-sans">
+                  Nuevo Código Identificador *
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={renameEquipoModal.newCodigo}
+                  onChange={(e) =>
+                    setRenameEquipoModal(prev =>
+                      prev ? { ...prev, newCodigo: e.target.value, error: null } : null
+                    )
+                  }
+                  placeholder="Ej. PP-AULAS2-01, SW-AULAS2-02"
+                  className={`w-full px-3 py-2 border rounded-lg font-mono text-xs font-bold focus:ring-2 ${
+                    renameEquipoModal.error
+                      ? 'border-rose-500 text-rose-700 bg-rose-50/40 focus:ring-rose-500'
+                      : 'border-slate-300 text-blue-700 focus:ring-blue-600'
+                  }`}
+                />
+                {renameEquipoModal.error && (
+                  <p className="mt-1.5 text-[11px] text-rose-600 font-sans font-semibold flex items-center gap-1">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{renameEquipoModal.error}</span>
+                  </p>
+                )}
+              </div>
+
+              <div className="pt-2 border-t border-slate-100 flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={renameEquipoModal.saving}
+                  onClick={() => setRenameEquipoModal(null)}
+                  className="px-3.5 py-1.5 border border-slate-300 text-slate-600 hover:bg-slate-100 rounded-lg text-xs font-semibold font-sans cursor-pointer disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={renameEquipoModal.saving || !renameEquipoModal.newCodigo.trim()}
+                  className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold font-sans shadow-xs cursor-pointer disabled:opacity-50"
+                >
+                  {renameEquipoModal.saving ? 'Guardando...' : 'Guardar Código'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

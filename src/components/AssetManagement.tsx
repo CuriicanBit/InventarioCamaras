@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { ImportDevicesModal } from './ImportDevicesModal';
-import { cleanupDeviceConnectionsOnRetire, LifecycleItemRef } from '../utils/dataIntegrity';
+import { cleanupDeviceConnectionsOnRetire, checkUniqueDeviceCodigo, LifecycleItemRef } from '../utils/dataIntegrity';
 
 export interface InventarioGlobalItem {
   id: string;
@@ -87,6 +87,7 @@ export const AssetManagement: React.FC<AssetManagementProps> = ({
     estado_ciclo_vida: 'en_bodega'
   });
   const [isSavingManual, setIsSavingManual] = useState<boolean>(false);
+  const [manualFormError, setManualFormError] = useState<string | null>(null);
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
 
   // Action feedback timeout
@@ -368,13 +369,34 @@ export const AssetManagement: React.FC<AssetManagementProps> = ({
   // Handle Manual Device Creation
   const handleSaveManualDevice = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!manualForm.codigo.trim()) return;
+    const cleanCodigo = manualForm.codigo.trim();
+    if (!cleanCodigo) {
+      setManualFormError('El código de identificación es obligatorio.');
+      return;
+    }
 
     setIsSavingManual(true);
+    setManualFormError(null);
     try {
+      const targetTable =
+        manualForm.origen === 'camara'
+          ? 'camaras'
+          : manualForm.origen === 'punto_red'
+          ? 'puntos_red'
+          : 'equipos';
+
+      const { isUnique } = await checkUniqueDeviceCodigo(targetTable, cleanCodigo);
+      if (!isUnique) {
+        setManualFormError(
+          `El código "${cleanCodigo}" ya existe en otro dispositivo (${targetTable === 'equipos' ? 'equipo' : targetTable === 'camaras' ? 'cámara' : 'punto de red'}). Ingresa un código único.`
+        );
+        setIsSavingManual(false);
+        return;
+      }
+
       if (manualForm.origen === 'camara') {
         const payload: any = {
-          codigo: manualForm.codigo.trim(),
+          codigo: cleanCodigo,
           tipo_dispositivo: manualForm.categoria || 'domo',
           marca: manualForm.marca ? manualForm.marca.trim() : null,
           modelo: manualForm.modelo ? manualForm.modelo.trim() : null,
@@ -387,7 +409,7 @@ export const AssetManagement: React.FC<AssetManagementProps> = ({
         if (error) throw error;
       } else if (manualForm.origen === 'punto_red') {
         const payload: any = {
-          codigo: manualForm.codigo.trim(),
+          codigo: cleanCodigo,
           tipo_punto: manualForm.categoria || 'wifi_ap',
           direccion_mac: manualForm.mac ? manualForm.mac.trim() : null,
           direccion_ip: manualForm.ip ? manualForm.ip.trim() : null,
@@ -398,7 +420,7 @@ export const AssetManagement: React.FC<AssetManagementProps> = ({
         if (error) throw error;
       } else {
         const payload: any = {
-          codigo: manualForm.codigo.trim(),
+          codigo: cleanCodigo,
           tipo: manualForm.categoria || 'switch',
           marca: manualForm.marca ? manualForm.marca.trim() : null,
           modelo: manualForm.modelo ? manualForm.modelo.trim() : null,
@@ -409,8 +431,9 @@ export const AssetManagement: React.FC<AssetManagementProps> = ({
         if (error) throw error;
       }
 
-      setActionSuccessMsg(`Activo ${manualForm.codigo} registrado exitosamente.`);
+      setActionSuccessMsg(`Activo ${cleanCodigo} registrado exitosamente.`);
       setIsManualModalOpen(false);
+      setManualFormError(null);
       setManualForm({
         codigo: '',
         origen: 'punto_red',
@@ -425,7 +448,12 @@ export const AssetManagement: React.FC<AssetManagementProps> = ({
       await fetchInventory();
     } catch (err: any) {
       console.error('Error al registrar activo manual:', err);
-      alert('Error al guardar activo: ' + (err.message || 'Error desconocido'));
+      const errMsg = err?.message || '';
+      if (err?.code === '23505' || errMsg.toLowerCase().includes('duplicate key') || errMsg.toLowerCase().includes('unique')) {
+        setManualFormError(`El código "${cleanCodigo}" ya está registrado. Ingresa un código diferente.`);
+      } else {
+        setManualFormError('Error al guardar activo: ' + (errMsg || 'Error desconocido'));
+      }
     } finally {
       setIsSavingManual(false);
     }
@@ -1099,9 +1127,22 @@ export const AssetManagement: React.FC<AssetManagementProps> = ({
                   required
                   placeholder="Ej: AP-WIFI-SALA102, CAM-ACCESO-01"
                   value={manualForm.codigo}
-                  onChange={(e) => setManualForm(prev => ({ ...prev, codigo: e.target.value }))}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono text-slate-800 focus:ring-2 focus:ring-blue-500 uppercase"
+                  onChange={(e) => {
+                    setManualForm(prev => ({ ...prev, codigo: e.target.value }));
+                    if (manualFormError) setManualFormError(null);
+                  }}
+                  className={`w-full px-3 py-2 border rounded-lg font-mono focus:ring-2 uppercase ${
+                    manualFormError
+                      ? 'border-rose-500 text-rose-800 bg-rose-50/40 focus:ring-rose-500'
+                      : 'border-slate-300 text-slate-800 focus:ring-blue-500'
+                  }`}
                 />
+                {manualFormError && (
+                  <p className="mt-1.5 text-[11px] text-rose-600 font-medium flex items-center gap-1">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{manualFormError}</span>
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
