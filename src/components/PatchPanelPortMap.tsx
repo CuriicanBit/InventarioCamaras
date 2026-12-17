@@ -304,10 +304,13 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
     isDstVisible: boolean;
   }>>({});
   const [nvrUplinkPaths, setNvrUplinkPaths] = useState<Record<string, { d: string; x1: number; y1: number; x2: number; y2: number }>>({});
+  const [svgSize, setSvgSize] = useState<{ width: number; height: number } | null>(null);
 
   // Animation frame ref for silky smooth 60fps elastic recalculation during scroll/drag
   const animFrameRef = useRef<number | null>(null);
   const hoverDebounceTimerRef = useRef<number | null>(null);
+  const recalculateCablesRef = useRef<() => void>(() => {});
+  const lastCableSignatureRef = useRef<string>('');
 
   // Helper key for DOM elements
   const makePortKey = (equipoId: string, portNum: number) => `${equipoId}_${portNum}`;
@@ -807,25 +810,34 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
 
       // Cable físico entre patch panel y switch
       if (swEquipo && ppEquipo && m.patch_panel_puerto_numero && m.switch_puerto_numero && (isOcupado || isEnlaceVacio || hasActiveCrossConnect)) {
-        const cableId = m.tramo_cross_connect_id || `conn-${swEquipo.id}-${m.switch_puerto_numero}-${ppEquipo.id}-${m.patch_panel_puerto_numero}`;
+        const swKey = makePortKey(swEquipo.id, m.switch_puerto_numero);
+        const ppKey = makePortKey(ppEquipo.id, m.patch_panel_puerto_numero);
+        const alreadyInConns = conns.some(c =>
+          (c.patchPanelId === ppEquipo.id && c.patchPort === m.patch_panel_puerto_numero) ||
+          (c.switchId === swEquipo.id && c.switchPortNum === m.switch_puerto_numero) ||
+          (makePortKey(c.switchId, c.switchPortNum) === swKey && makePortKey(c.patchPanelId, c.patchPort) === ppKey)
+        );
+        if (!alreadyInConns) {
+          const cableId = m.tramo_cross_connect_id || `conn-${swEquipo.id}-${m.switch_puerto_numero}-${ppEquipo.id}-${m.patch_panel_puerto_numero}`;
 
-        conns.push({
-          id: cableId,
-          tipo: isEnlaceVacio ? 'enlace_vacio' : (m.dispositivo_tipo === 'camara' ? 'camara' : 'punto_red'),
-          camera: matchingCam,
-          puntoRed: matchingPunto,
-          codigo: m.dispositivo_codigo || (m.roseta_codigo ? `Roseta ${m.roseta_codigo}` : 'Enlace sin disp.'),
-          subtitulo: isEnlaceVacio
-            ? (m.roseta_codigo ? `Roseta ${m.roseta_codigo}` : 'Enlace sin dispositivo')
-            : (m.dispositivo_tipo === 'camara' ? 'Cámara CCTV' : (m.dispositivo_tipo === 'access_point' ? 'WiFi AP' : 'Datos Funcionario')),
-          patchPanelId: ppEquipo.id,
-          patchPort: m.patch_panel_puerto_numero,
-          switchId: swEquipo.id,
-          switchPortNum: m.switch_puerto_numero,
-          switchPortLabel: `Fa0/${m.switch_puerto_numero}`,
-          color: isEnlaceVacio ? '#64748b' : (m.vlan_color || CABLE_PALETTE[conns.length % CABLE_PALETTE.length]),
-          mapeo: m
-        });
+          conns.push({
+            id: cableId,
+            tipo: isEnlaceVacio ? 'enlace_vacio' : (m.dispositivo_tipo === 'camara' ? 'camara' : 'punto_red'),
+            camera: matchingCam,
+            puntoRed: matchingPunto,
+            codigo: m.dispositivo_codigo || (m.roseta_codigo ? `Roseta ${m.roseta_codigo}` : 'Enlace sin disp.'),
+            subtitulo: isEnlaceVacio
+              ? (m.roseta_codigo ? `Roseta ${m.roseta_codigo}` : 'Enlace sin dispositivo')
+              : (m.dispositivo_tipo === 'camara' ? 'Cámara CCTV' : (m.dispositivo_tipo === 'access_point' ? 'WiFi AP' : 'Datos Funcionario')),
+            patchPanelId: ppEquipo.id,
+            patchPort: m.patch_panel_puerto_numero,
+            switchId: swEquipo.id,
+            switchPortNum: m.switch_puerto_numero,
+            switchPortLabel: `Fa0/${m.switch_puerto_numero}`,
+            color: isEnlaceVacio ? '#64748b' : (m.vlan_color || CABLE_PALETTE[conns.length % CABLE_PALETTE.length]),
+            mapeo: m
+          });
+        }
       }
     });
 
@@ -1077,8 +1089,17 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
   // Runs whenever any equipment scrolls independently or on window resize/zoom.
   // Changes geometry dynamically like elastic cords and fans out vertical cables to eliminate overlap!
   const recalculateCables = useCallback(() => {
-    if (!diagramRef.current) return;
-    const containerRect = diagramRef.current.getBoundingClientRect();
+    const container = diagramRef.current;
+    if (!container) return;
+    const containerRect = container.getBoundingClientRect();
+    const scale = viewMode === 'all_visible' && zoomScale < 100 ? zoomScale / 100 : 1;
+
+    const measuredW = container.scrollWidth || Math.round(containerRect.width / scale);
+    const measuredH = container.scrollHeight || Math.round(containerRect.height / scale);
+    if (measuredW > 0 && measuredH > 0) {
+      setSvgSize(prev => (prev && prev.width === measuredW && prev.height === measuredH ? prev : { width: measuredW, height: measuredH }));
+    }
+
     const newPaths: Record<string, { 
       d: string; 
       x1: number; 
@@ -1116,18 +1137,18 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
           rawX2 = Math.max(dstBay.left + 10, Math.min(dstBay.right - 10, rawX2));
         }
 
-        const x1 = rawX1 - containerRect.left;
-        const x2 = rawX2 - containerRect.left;
+        const x1 = (rawX1 - containerRect.left) / scale;
+        const x2 = (rawX2 - containerRect.left) / scale;
 
         // Attachment points: top/bottom exterior edges so lines never draw across port buttons
         let y1: number;
         let y2: number;
         if (srcRect.top > dstRect.top) {
-          y1 = srcRect.top - containerRect.top;
-          y2 = dstRect.bottom - containerRect.top;
+          y1 = (srcRect.top - containerRect.top) / scale;
+          y2 = (dstRect.bottom - containerRect.top) / scale;
         } else {
-          y1 = srcRect.bottom - containerRect.top;
-          y2 = dstRect.top - containerRect.top;
+          y1 = (srcRect.bottom - containerRect.top) / scale;
+          y2 = (dstRect.top - containerRect.top) / scale;
         }
 
         const dy = y2 - y1;
@@ -1136,19 +1157,19 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
         const cp2y = y1 > y2 ? y2 + curveOffset : y2 - curveOffset;
 
         // FIX FOR VERTICAL OVERLAP:
-        // Distribute cables that share nearly identical X coordinates into parallel lanes.
-        // Each connection gets a calculated horizontal fan-out offset so vertical lines never collapse onto each other!
+        // Distribute cables that share nearly identical X coordinates into non-zero parallel curved lanes
+        // so vertical cables visibly bow out and never collapse into straight overlapping lines.
         const isNearVertical = Math.abs(x2 - x1) < 18;
-        const laneOffset = isNearVertical ? (((index * 5 + conn.patchPort * 3) % 7) - 3) * 11 : 0;
+        const lanes = [-3, -2, -1, 1, 2, 3];
+        const laneOffset = isNearVertical ? lanes[(index * 5 + conn.patchPort) % lanes.length] * 12 : 0;
 
         const cp1x = x1 + laneOffset;
         const cp2x = x2 + laneOffset;
 
-        const path = `M ${x1} ${y1} C ${cp1x} ${cp1y}, ${cp2x} ${cp2y}, ${x2} ${y2}`;
+        const path = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
         newPaths[conn.id] = { d: path, x1, y1, x2, y2, isSrcVisible, isDstVisible };
       }
     });
-    setCablePaths(newPaths);
 
     // 2. NVR Uplink Cables (NVR <-> Switch OR Patch Panel)
     const newNvrPaths: Record<string, { d: string; x1: number; y1: number; x2: number; y2: number }> = {};
@@ -1162,14 +1183,14 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
           const nvrRect = nvrEl.getBoundingClientRect();
           const targetRect = targetEl.getBoundingClientRect();
 
-          const x1 = nvrRect.right - 26 - containerRect.left;
-          const y1 = nvrRect.top + nvrRect.height / 2 - containerRect.top;
-          const x2 = targetRect.left + targetRect.width / 2 - containerRect.left;
-          const y2 = (targetRect.top > nvrRect.top ? targetRect.top : targetRect.bottom) - containerRect.top;
+          const x1 = (nvrRect.right - 26 - containerRect.left) / scale;
+          const y1 = (nvrRect.top + nvrRect.height / 2 - containerRect.top) / scale;
+          const x2 = (targetRect.left + targetRect.width / 2 - containerRect.left) / scale;
+          const y2 = ((targetRect.top > nvrRect.top ? targetRect.top : targetRect.bottom) - containerRect.top) / scale;
 
           const dy = y2 - y1;
           const cpY = y1 + dy * 0.5;
-          const d = `M ${x1} ${y1} C ${x1 + 45} ${cpY}, ${x2} ${cpY}, ${x2} ${y2}`;
+          const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + 45).toFixed(1)} ${cpY.toFixed(1)}, ${x2.toFixed(1)} ${cpY.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
           newNvrPaths[nvr.id] = { d, x1, y1, x2, y2 };
         }
       } else if (nvrEl) {
@@ -1180,41 +1201,69 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
           if (swEl) {
             const nvrRect = nvrEl.getBoundingClientRect();
             const swRect = swEl.getBoundingClientRect();
-            const x1 = nvrRect.right - 26 - containerRect.left;
-            const y1 = nvrRect.top + nvrRect.height / 2 - containerRect.top;
-            const x2 = swRect.left + swRect.width / 2 - containerRect.left;
-            const y2 = swRect.bottom - containerRect.top;
+            const x1 = (nvrRect.right - 26 - containerRect.left) / scale;
+            const y1 = (nvrRect.top + nvrRect.height / 2 - containerRect.top) / scale;
+            const x2 = (swRect.left + swRect.width / 2 - containerRect.left) / scale;
+            const y2 = (swRect.bottom - containerRect.top) / scale;
 
             const dy = y2 - y1;
             const cpY = y1 + dy * 0.5;
-            const d = `M ${x1} ${y1} C ${x1 + 45} ${cpY}, ${x2} ${cpY}, ${x2} ${y2}`;
+            const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + 45).toFixed(1)} ${cpY.toFixed(1)}, ${x2.toFixed(1)} ${cpY.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
             newNvrPaths[nvr.id] = { d, x1, y1, x2, y2 };
           }
         }
       }
     });
-    setNvrUplinkPaths(newNvrPaths);
-  }, [connections, nvrUplinks, rackBayEquipos, rackNvrs]);
 
-  // RequestAnimationFrame scheduler for 60fps elastic cable updates
+    const sig =
+      Object.entries(newPaths).map(([k, v]) => `${k}:${v.d}`).join('|') +
+      '::' +
+      Object.entries(newNvrPaths).map(([k, v]) => `${k}:${v.d}`).join('|');
+
+    if (sig !== lastCableSignatureRef.current) {
+      lastCableSignatureRef.current = sig;
+      setCablePaths(newPaths);
+      setNvrUplinkPaths(newNvrPaths);
+    }
+  }, [connections, nvrUplinks, rackBayEquipos, rackNvrs, viewMode, zoomScale]);
+
+  recalculateCablesRef.current = recalculateCables;
+
+  // RequestAnimationFrame scheduler for 60fps elastic cable updates (always executes latest ref)
   const scheduleCableRecalc = useCallback(() => {
-    if (animFrameRef.current !== null) return;
+    if (animFrameRef.current !== null) {
+      cancelAnimationFrame(animFrameRef.current);
+    }
     animFrameRef.current = requestAnimationFrame(() => {
-      recalculateCables();
       animFrameRef.current = null;
+      recalculateCablesRef.current();
     });
-  }, [recalculateCables]);
+  }, []);
 
   useLayoutEffect(() => {
+    recalculateCablesRef.current();
     scheduleCableRecalc();
-    const timer = setTimeout(scheduleCableRecalc, 60);
-    return () => clearTimeout(timer);
+    const timer1 = window.setTimeout(() => recalculateCablesRef.current(), 80);
+    const timer2 = window.setTimeout(() => recalculateCablesRef.current(), 250);
+    return () => {
+      window.clearTimeout(timer1);
+      window.clearTimeout(timer2);
+    };
   }, [rackBayEquipos, connections, rackNvrs, nvrUplinks, loading, portLayoutMode, viewMode, zoomScale, showInspector, scheduleCableRecalc]);
 
   useEffect(() => {
     window.addEventListener('resize', scheduleCableRecalc);
-    return () => window.removeEventListener('resize', scheduleCableRecalc);
-  }, [scheduleCableRecalc]);
+    const el = diagramRef.current;
+    let observer: ResizeObserver | null = null;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => scheduleCableRecalc());
+      observer.observe(el);
+    }
+    return () => {
+      window.removeEventListener('resize', scheduleCableRecalc);
+      observer?.disconnect();
+    };
+  }, [scheduleCableRecalc, loading]);
 
   // Smooth debounced hover handler to prevent highlight disappearing when crossing lines
   const handlePortMouseEnter = (equipoId: string, portNum: number) => {
@@ -1899,12 +1948,13 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
 
     const portEl = portDomRefs.current[key];
     const containerRect = diagramRef.current?.getBoundingClientRect();
+    const scale = viewMode === 'all_visible' && zoomScale < 100 ? zoomScale / 100 : 1;
     let startX = 0;
     let startY = 0;
     if (portEl && containerRect) {
       const pRect = portEl.getBoundingClientRect();
-      startX = pRect.left + pRect.width / 2 - containerRect.left;
-      startY = pRect.top + pRect.height / 2 - containerRect.top;
+      startX = (pRect.left + pRect.width / 2 - containerRect.left) / scale;
+      startY = (pRect.top + pRect.height / 2 - containerRect.top) / scale;
     }
 
     const payload: DragPayload = {
@@ -1931,12 +1981,13 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
     e.stopPropagation();
     const nvrEl = nvrDomRefs.current[nvrId];
     const containerRect = diagramRef.current?.getBoundingClientRect();
+    const scale = viewMode === 'all_visible' && zoomScale < 100 ? zoomScale / 100 : 1;
     let startX = 0;
     let startY = 0;
     if (nvrEl && containerRect) {
       const nRect = nvrEl.getBoundingClientRect();
-      startX = nRect.right - 20 - containerRect.left;
-      startY = nRect.top + nRect.height / 2 - containerRect.top;
+      startX = (nRect.right - 20 - containerRect.left) / scale;
+      startY = (nRect.top + nRect.height / 2 - containerRect.top) / scale;
     }
 
     const payload: DragPayload = {
@@ -1955,8 +2006,9 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
     e.preventDefault();
     if (!diagramRef.current) return;
     const containerRect = diagramRef.current.getBoundingClientRect();
-    const curX = e.clientX - containerRect.left;
-    const curY = e.clientY - containerRect.top;
+    const scale = viewMode === 'all_visible' && zoomScale < 100 ? zoomScale / 100 : 1;
+    const curX = (e.clientX - containerRect.left) / scale;
+    const curY = (e.clientY - containerRect.top) / scale;
     setDragMouseCoord({ x: curX, y: curY });
   };
 
@@ -4114,149 +4166,6 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
                 width: viewMode === 'all_visible' && zoomScale < 100 ? `${10000 / zoomScale}%` : '100%'
               }}
             >
-              {/* SVG OVERLAY: Dynamic Bezier Cross-Connect Cables */}
-              {/* Z-Index 30: IN FRONT OF equipment chassis (z-10) so lines and active highlights are completely visible */}
-              <svg 
-                className="absolute inset-0 w-full h-full pointer-events-none z-30"
-                style={{ overflow: 'visible', width: '100%', height: '100%' }}
-              >
-                <defs>
-                  <filter id="cableGlow" x="-30%" y="-30%" width="160%" height="160%">
-                    <feGaussianBlur stdDeviation="3.5" result="blur" />
-                    <feComposite in="SourceGraphic" in2="blur" operator="over" />
-                  </filter>
-                  <filter id="nvrGlow" x="-30%" y="-30%" width="160%" height="160%">
-                    <feGaussianBlur stdDeviation="4" result="blur" />
-                    <feComposite in="SourceGraphic" in2="blur" operator="over" />
-                  </filter>
-                  <filter id="dragGlow" x="-30%" y="-30%" width="160%" height="160%">
-                    <feGaussianBlur stdDeviation="4.5" result="blur" />
-                    <feComposite in="SourceGraphic" in2="blur" operator="over" />
-                  </filter>
-                </defs>
-
-                {/* Cross-Connect Lines between Patch Panels & Switches */}
-                {sortedConnections.map(conn => {
-                  const p = cablePaths[conn.id];
-                  if (!p) return null;
-
-                  const isConnActive = activeConnection?.id === conn.id;
-                  const hasAnyActive = activeConnection !== null;
-
-                  let opacity = 0.70;
-                  let strokeWidth = 2.4;
-                  if (hasAnyActive) {
-                    if (isConnActive) {
-                      opacity = 1;
-                      strokeWidth = 4.2;
-                    } else {
-                      opacity = 0.12;
-                      strokeWidth = 1.4;
-                    }
-                  }
-
-                  return (
-                    <g key={`cable-g-${conn.id}`}>
-                      {/* Visible Cat6 Cable Path */}
-                      <path
-                        d={p.d}
-                        fill="none"
-                        stroke={conn.color}
-                        strokeWidth={strokeWidth}
-                        strokeLinecap="round"
-                        opacity={opacity}
-                        filter={isConnActive ? 'url(#cableGlow)' : undefined}
-                        className="transition-all duration-75 pointer-events-stroke cursor-pointer"
-                        onMouseEnter={() => handlePortMouseEnter(conn.patchPanelId, conn.patchPort)}
-                        onMouseLeave={handlePortMouseLeave}
-                        onClick={() => {
-                          const pp = equipos.find(e => e.id === conn.patchPanelId);
-                          if (pp) handlePortClick(pp, conn.patchPort);
-                        }}
-                      />
-                      {isConnActive && (
-                        <>
-                          <circle cx={p.x1} cy={p.y1} r={5} fill={conn.color} className="animate-pulse" />
-                          <circle cx={p.x2} cy={p.y2} r={5} fill={conn.color} className="animate-pulse" />
-                        </>
-                      )}
-                    </g>
-                  );
-                })}
-
-                {/* NVR Uplink Network Lines */}
-                {rackNvrs.map(nvr => {
-                  const up = nvrUplinkPaths[nvr.id];
-                  if (!up) return null;
-                  const isSelected = selectedNvrId === nvr.id || selectedPort?.nvrId === nvr.id;
-
-                  return (
-                    <g key={`nvr-up-g-${nvr.id}`}>
-                      <path
-                        d={up.d}
-                        fill="none"
-                        stroke="#f59e0b"
-                        strokeWidth={isSelected ? 3.6 : 2.2}
-                        strokeDasharray="6,4"
-                        opacity={isSelected ? 1 : 0.85}
-                        filter={isSelected ? 'url(#nvrGlow)' : undefined}
-                        className="transition-all duration-75 pointer-events-none"
-                      />
-                      {isSelected && (
-                        <>
-                          <circle cx={up.x1} cy={up.y1} r={4.5} fill="#f59e0b" className="animate-ping" />
-                          <circle cx={up.x2} cy={up.y2} r={4.5} fill="#f59e0b" />
-                        </>
-                      )}
-                    </g>
-                  );
-                })}
-
-                {/* LIVE ELASTIC RUBBER CABLE PREVIEW DURING DRAG */}
-                {activeDrag && dragMouseCoord && (
-                  <g key="drag-preview-cable">
-                    {(() => {
-                      const sx = activeDrag.startX ?? 0;
-                      const sy = activeDrag.startY ?? 0;
-                      let mx = dragMouseCoord.x;
-                      let my = dragMouseCoord.y;
-
-                      // If dragging over a valid target port, snap line to that port's center
-                      if (dragOverTarget && diagramRef.current) {
-                        const targetEl = portDomRefs.current[makePortKey(dragOverTarget.equipoId, dragOverTarget.portNum)];
-                        if (targetEl) {
-                          const tRect = targetEl.getBoundingClientRect();
-                          const cRect = diagramRef.current.getBoundingClientRect();
-                          mx = tRect.left + tRect.width / 2 - cRect.left;
-                          my = tRect.top + tRect.height / 2 - cRect.top;
-                        }
-                      }
-
-                      const dy = my - sy;
-                      const cpY1 = sy + dy * 0.45;
-                      const cpY2 = sy + dy * 0.55;
-                      const d = `M ${sx} ${sy} C ${sx} ${cpY1}, ${mx} ${cpY2}, ${mx} ${my}`;
-
-                      return (
-                        <>
-                          <path
-                            d={d}
-                            fill="none"
-                            stroke="#f59e0b"
-                            strokeWidth={3.8}
-                            strokeDasharray="5,3"
-                            filter="url(#dragGlow)"
-                            className="pointer-events-none"
-                          />
-                          <circle cx={sx} cy={sy} r={5} fill="#f59e0b" />
-                          <circle cx={mx} cy={my} r={6} fill="#fbbf24" className="animate-ping" />
-                        </>
-                      );
-                    })()}
-                  </g>
-                )}
-              </svg>
-
               {/* STACK OF EQUIPMENT ROWS: Vertically ordered by U position (descending) */}
               <div className="space-y-8 relative z-10">
                 {rackBayEquipos.map((eq) => {
@@ -4617,6 +4526,167 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
                   </div>
                 )}
               </div>
+
+              {/* SVG OVERLAY: Dynamic Bezier Cross-Connect Cables */}
+              {/* Rendered AFTER equipment rows at z-30 with explicit dimensions and halo strokes (no objectBoundingBox SVG filters that collapse vertical lines) */}
+              <svg
+                width={svgSize?.width || '100%'}
+                height={svgSize?.height || '100%'}
+                className="absolute top-0 left-0 pointer-events-none z-30"
+                style={{ overflow: 'visible' }}
+              >
+                {/* Cross-Connect Lines between Patch Panels & Switches */}
+                {sortedConnections.map(conn => {
+                  const p = cablePaths[conn.id];
+                  if (!p) return null;
+
+                  const isConnActive = activeConnection?.id === conn.id;
+                  const hasAnyActive = activeConnection !== null;
+
+                  let opacity = 0.85;
+                  let strokeWidth = 2.6;
+                  if (hasAnyActive) {
+                    if (isConnActive) {
+                      opacity = 1;
+                      strokeWidth = 4.2;
+                    } else {
+                      opacity = 0.30;
+                      strokeWidth = 1.8;
+                    }
+                  }
+
+                  return (
+                    <g key={`cable-g-${conn.id}`}>
+                      {isConnActive && (
+                        <path
+                          d={p.d}
+                          fill="none"
+                          stroke={conn.color}
+                          strokeWidth={9}
+                          strokeLinecap="round"
+                          opacity={0.28}
+                          style={{ pointerEvents: 'none' }}
+                        />
+                      )}
+                      {/* Visible Cat6 Cable Path */}
+                      <path
+                        d={p.d}
+                        fill="none"
+                        stroke={conn.color}
+                        strokeWidth={strokeWidth}
+                        strokeLinecap="round"
+                        opacity={opacity}
+                        style={{ pointerEvents: 'stroke' }}
+                        className="transition-all duration-75 cursor-pointer"
+                        onMouseEnter={() => handlePortMouseEnter(conn.patchPanelId, conn.patchPort)}
+                        onMouseLeave={handlePortMouseLeave}
+                        onClick={() => {
+                          const pp = equipos.find(e => e.id === conn.patchPanelId);
+                          if (pp) handlePortClick(pp, conn.patchPort);
+                        }}
+                      />
+                      {isConnActive && (
+                        <>
+                          <circle cx={p.x1} cy={p.y1} r={5} fill={conn.color} className="animate-pulse" />
+                          <circle cx={p.x2} cy={p.y2} r={5} fill={conn.color} className="animate-pulse" />
+                        </>
+                      )}
+                    </g>
+                  );
+                })}
+
+                {/* NVR Uplink Network Lines */}
+                {rackNvrs.map(nvr => {
+                  const up = nvrUplinkPaths[nvr.id];
+                  if (!up) return null;
+                  const isSelected = selectedNvrId === nvr.id || selectedPort?.nvrId === nvr.id;
+
+                  return (
+                    <g key={`nvr-up-g-${nvr.id}`}>
+                      {isSelected && (
+                        <path
+                          d={up.d}
+                          fill="none"
+                          stroke="#f59e0b"
+                          strokeWidth={8}
+                          strokeLinecap="round"
+                          opacity={0.25}
+                          style={{ pointerEvents: 'none' }}
+                        />
+                      )}
+                      <path
+                        d={up.d}
+                        fill="none"
+                        stroke="#f59e0b"
+                        strokeWidth={isSelected ? 3.6 : 2.2}
+                        strokeDasharray="6,4"
+                        opacity={isSelected ? 1 : 0.85}
+                        style={{ pointerEvents: 'none' }}
+                        className="transition-all duration-75"
+                      />
+                      {isSelected && (
+                        <>
+                          <circle cx={up.x1} cy={up.y1} r={4.5} fill="#f59e0b" className="animate-ping" />
+                          <circle cx={up.x2} cy={up.y2} r={4.5} fill="#f59e0b" />
+                        </>
+                      )}
+                    </g>
+                  );
+                })}
+
+                {/* LIVE ELASTIC RUBBER CABLE PREVIEW DURING DRAG */}
+                {activeDrag && dragMouseCoord && (
+                  <g key="drag-preview-cable">
+                    {(() => {
+                      const sx = activeDrag.startX ?? 0;
+                      const sy = activeDrag.startY ?? 0;
+                      let mx = dragMouseCoord.x;
+                      let my = dragMouseCoord.y;
+                      const scale = viewMode === 'all_visible' && zoomScale < 100 ? zoomScale / 100 : 1;
+
+                      // If dragging over a valid target port, snap line to that port's center
+                      if (dragOverTarget && diagramRef.current) {
+                        const targetEl = portDomRefs.current[makePortKey(dragOverTarget.equipoId, dragOverTarget.portNum)];
+                        if (targetEl) {
+                          const tRect = targetEl.getBoundingClientRect();
+                          const cRect = diagramRef.current.getBoundingClientRect();
+                          mx = (tRect.left + tRect.width / 2 - cRect.left) / scale;
+                          my = (tRect.top + tRect.height / 2 - cRect.top) / scale;
+                        }
+                      }
+
+                      const dy = my - sy;
+                      const cpY1 = sy + dy * 0.45;
+                      const cpY2 = sy + dy * 0.55;
+                      const d = `M ${sx} ${sy} C ${sx} ${cpY1}, ${mx} ${cpY2}, ${mx} ${my}`;
+
+                      return (
+                        <>
+                          <path
+                            d={d}
+                            fill="none"
+                            stroke="#f59e0b"
+                            strokeWidth={8}
+                            strokeLinecap="round"
+                            opacity={0.25}
+                            style={{ pointerEvents: 'none' }}
+                          />
+                          <path
+                            d={d}
+                            fill="none"
+                            stroke="#f59e0b"
+                            strokeWidth={3.8}
+                            strokeDasharray="5,3"
+                            style={{ pointerEvents: 'none' }}
+                          />
+                          <circle cx={sx} cy={sy} r={5} fill="#f59e0b" />
+                          <circle cx={mx} cy={my} r={6} fill="#fbbf24" className="animate-ping" />
+                        </>
+                      );
+                    })()}
+                  </g>
+                )}
+              </svg>
             </div>
           </div>
         </div>
