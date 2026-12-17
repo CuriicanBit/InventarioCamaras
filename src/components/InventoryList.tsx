@@ -38,7 +38,7 @@ import {
   Info
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { cleanupDeviceConnectionsOnRetire, LifecycleItemRef } from '../utils/dataIntegrity';
+import { cleanupDeviceConnectionsOnRetire, fetchAllRows, LifecycleItemRef } from '../utils/dataIntegrity';
 import { 
   Camara, 
   Equipo, 
@@ -193,11 +193,11 @@ export const InventoryList: React.FC<InventoryListProps> = ({
     try {
       setLoading(true);
       const [
-        { data: globalViewData, error: gError },
-        { data: camData },
-        { data: eqData },
-        { data: puntosData },
-        { data: spData },
+        globalViewData,
+        camData,
+        eqData,
+        puntosData,
+        spData,
         { data: rData },
         { data: pData },
         { data: edData },
@@ -205,11 +205,14 @@ export const InventoryList: React.FC<InventoryListProps> = ({
         { data: sData },
         { data: provData }
       ] = await Promise.all([
-        supabase.from('v_inventario_global').select('*').order('codigo'),
-        supabase.from('camaras').select('*').order('codigo'),
-        supabase.from('equipos').select('*').order('codigo'),
-        supabase.from('puntos_red').select('*').order('codigo'),
-        supabase.from('v_puertos_switch_ocupacion').select('*'),
+        fetchAllRows('v_inventario_global', '*', { orderBy: { col: 'codigo' } }).catch(err => {
+          console.warn('Advertencia al consultar v_inventario_global:', err);
+          return [];
+        }),
+        fetchAllRows('camaras', '*', { orderBy: { col: 'codigo' } }),
+        fetchAllRows('equipos', '*', { orderBy: { col: 'codigo' } }),
+        fetchAllRows('puntos_red', '*', { orderBy: { col: 'codigo' } }),
+        fetchAllRows('v_puertos_switch_ocupacion', '*'),
         supabase.from('racks').select('*'),
         supabase.from('pisos').select('*'),
         supabase.from('edificios').select('*'),
@@ -217,10 +220,6 @@ export const InventoryList: React.FC<InventoryListProps> = ({
         supabase.from('sedes').select('*'),
         supabase.from('proveedores').select('*'),
       ]);
-
-      if (gError) {
-        console.warn('Advertencia al consultar v_inventario_global:', gError);
-      }
 
       setGlobalData(globalViewData || []);
       setCamaras(camData || []);

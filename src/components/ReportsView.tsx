@@ -29,6 +29,7 @@ import {
   Building
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { fetchAllRows } from '../utils/dataIntegrity';
 import { Equipo, Camara, Rack, Piso, Edificio, Campus, Sede, PuntoRed, ConexionSinPoe, RevisionPoeItem, formatSwitchPorts } from '../types/database';
 import { calculateEquipmentOccupancy, EquipmentOccupancyInfo, OccupancyStatus } from '../utils/occupancyAlerts';
 import { exportReportToExcel, exportReportToPdf, ReportFilterItem, ReportKpiSummaryItem } from '../utils/reportExport';
@@ -91,10 +92,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     try {
       setLoading(true);
       const [
-        { data: eqData },
-        { data: camData },
+        eqData,
+        camData,
         { data: puntosData },
-        { data: spData },
+        spData,
         { data: rkData },
         { data: psData },
         { data: edData },
@@ -103,21 +104,21 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         { data: sinPoeData },
         { data: revPoeData },
       ] = await Promise.all([
-        supabase
-          .from('equipos')
-          .select('*, marca_rel:marcas(*), modelo_rel:modelos(*), rack:racks(*)')
-          .order('codigo'),
-        supabase
-          .from('camaras')
-          .select('*, patch_panel:equipos!patch_panel_id(*), switch:equipos!switch_id(*), nvr:equipos!nvr_id(*)')
-          .order('codigo'),
+        fetchAllRows(
+          'equipos',
+          '*, marca_rel:marcas(*), modelo_rel:modelos(*), rack:racks(*)',
+          { orderBy: { col: 'codigo' } }
+        ),
+        fetchAllRows(
+          'camaras',
+          '*, patch_panel:equipos!patch_panel_id(*), switch:equipos!switch_id(*), nvr:equipos!nvr_id(*)',
+          { orderBy: { col: 'codigo' } }
+        ),
         supabase
           .from('puntos_red')
           .select('*')
           .or('estado_ciclo_vida.is.null,estado_ciclo_vida.eq.instalado'),
-        supabase
-          .from('v_puertos_switch_ocupacion')
-          .select('*'),
+        fetchAllRows('v_puertos_switch_ocupacion', '*'),
         supabase.from('racks').select('*, piso:pisos(*)').order('codigo'),
         supabase.from('pisos').select('*').order('nombre'),
         supabase.from('edificios').select('*').order('nombre'),

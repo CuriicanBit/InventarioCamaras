@@ -43,6 +43,7 @@ import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import { supabase } from '../lib/supabase';
+import { fetchAllRows } from '../utils/dataIntegrity';
 import {
   Equipo,
   Camara,
@@ -93,36 +94,39 @@ export const ExecutiveDashboard: React.FC<ExecutiveDashboardProps> = ({
     try {
       setLoading(true);
       const [
-        { data: camData },
-        { data: puntosData },
-        { data: eqData },
+        camData,
+        puntosData,
+        eqData,
         { data: rkData },
         { data: psData },
         { data: edData },
         { data: cpData },
         { data: sdData },
         { data: vlData },
-        { data: spData },
+        spData,
       ] = await Promise.all([
-        supabase
-          .from('camaras')
-          .select('*, patch_panel:equipos!patch_panel_id(*), switch:equipos!switch_id(*), nvr:equipos!nvr_id(*), marca_rel:marcas(*), modelo_rel:modelos(*), proveedor_compra:proveedores!proveedor_compra_id(*), proveedor_instalacion:proveedores!proveedor_instalacion_id(*)')
-          .order('codigo'),
-        supabase
-          .from('puntos_red')
-          .select('*, patch_panel:equipos!patch_panel_id(*), switch:equipos!switch_id(*), marca_rel:marcas(*), modelo_rel:modelos(*), proveedor_compra:proveedores!proveedor_compra_id(*), proveedor_instalacion:proveedores!proveedor_instalacion_id(*)')
-          .order('codigo'),
-        supabase
-          .from('equipos')
-          .select('*, marca_rel:marcas(*), modelo_rel:modelos(*), rack:racks(*), proveedor_compra:proveedores!proveedor_compra_id(*), proveedor_instalacion:proveedores!proveedor_instalacion_id(*)')
-          .order('codigo'),
+        fetchAllRows(
+          'camaras',
+          '*, patch_panel:equipos!patch_panel_id(*), switch:equipos!switch_id(*), nvr:equipos!nvr_id(*), marca_rel:marcas(*), modelo_rel:modelos(*), proveedor_compra:proveedores!proveedor_compra_id(*), proveedor_instalacion:proveedores!proveedor_instalacion_id(*)',
+          { orderBy: { col: 'codigo' } }
+        ),
+        fetchAllRows(
+          'puntos_red',
+          '*, patch_panel:equipos!patch_panel_id(*), switch:equipos!switch_id(*), marca_rel:marcas(*), modelo_rel:modelos(*), proveedor_compra:proveedores!proveedor_compra_id(*), proveedor_instalacion:proveedores!proveedor_instalacion_id(*)',
+          { orderBy: { col: 'codigo' } }
+        ),
+        fetchAllRows(
+          'equipos',
+          '*, marca_rel:marcas(*), modelo_rel:modelos(*), rack:racks(*), proveedor_compra:proveedores!proveedor_compra_id(*), proveedor_instalacion:proveedores!proveedor_instalacion_id(*)',
+          { orderBy: { col: 'codigo' } }
+        ),
         supabase.from('racks').select('*, piso:pisos(*)').order('codigo'),
         supabase.from('pisos').select('*').order('nombre'),
         supabase.from('edificios').select('*').order('nombre'),
         supabase.from('campus').select('*').order('nombre'),
         supabase.from('sedes').select('*').order('nombre'),
         supabase.from('vlans').select('*').order('numero'),
-        supabase.from('v_puertos_switch_ocupacion').select('*'),
+        fetchAllRows('v_puertos_switch_ocupacion', '*'),
       ]);
 
       setCamaras(camData || []);

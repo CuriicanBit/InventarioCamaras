@@ -23,6 +23,7 @@ import {
   Cable
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { fetchAllRows } from '../utils/dataIntegrity';
 import { 
   PuntoRed, 
   Sede, 
@@ -83,23 +84,23 @@ export const NetworkPointsList: React.FC<NetworkPointsListProps> = ({
     try {
       setLoading(true);
       const [
-        { data: prData },
+        prData,
         { data: sData },
         { data: cData },
         { data: edData },
         { data: pData },
         { data: rData },
-        { data: eqData },
-        { data: psData },
+        eqData,
+        psData,
       ] = await Promise.all([
-        supabase.from('puntos_red').select('*, marca_rel:marcas(*), modelo_rel:modelos(*)').order('codigo'),
+        fetchAllRows('puntos_red', '*, marca_rel:marcas(*), modelo_rel:modelos(*)', { orderBy: { col: 'codigo' } }),
         supabase.from('sedes').select('*').order('nombre'),
         supabase.from('campus').select('*').order('nombre'),
         supabase.from('edificios').select('*').order('nombre'),
         supabase.from('pisos').select('*').order('nombre'),
         supabase.from('racks').select('*').order('codigo'),
-        supabase.from('equipos').select('*').order('codigo'),
-        supabase.from('puertos_switch').select('*'),
+        fetchAllRows('equipos', '*', { orderBy: { col: 'codigo' } }),
+        fetchAllRows('puertos_switch', '*'),
       ]);
 
       setPoints(prData || []);

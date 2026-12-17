@@ -62,10 +62,10 @@ export interface AsociarServicioDialogProps {
     ubicacion?: string;
     modelo_id?: string | null;
     alimentacion?: string | null;
-  }) => Promise<void> | void;
-  onSelectExistentePunto?: (puntoId: string) => Promise<void> | void;
-  onSelectExistenteCamara?: (camaraId: string) => Promise<void> | void;
-  onConnectSoloCable?: () => Promise<void> | void;
+  }) => Promise<boolean | void> | boolean | void;
+  onSelectExistentePunto?: (puntoId: string) => Promise<boolean | void> | boolean | void;
+  onSelectExistenteCamara?: (camaraId: string) => Promise<boolean | void> | boolean | void;
+  onConnectSoloCable?: () => Promise<boolean | void> | boolean | void;
   loading?: boolean;
 }
 
@@ -229,9 +229,28 @@ export const AsociarServicioDialog: React.FC<AsociarServicioDialogProps> = ({
   // Búsqueda en existentes
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedExistenteId, setSelectedExistenteId] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState<boolean>(false);
 
   // Estado de alimentación PoE del puerto switch
   const [poeStatus, setPoeStatus] = useState<boolean | null>(null);
+
+  // Genera un código sugerido que no colisione con registros existentes
+  const buildUniqueSuggestedCode = (kind: ServicioKind): string => {
+    const option = KIND_OPTIONS.find((k) => k.kind === kind);
+    const prefix = option ? option.codePrefix : 'PR';
+    const pNum = String(puerto_patch || puerto_switch || 1).padStart(2, '0');
+    const existingCodes = new Set(
+      (kind === 'camara_cctv' ? camaras : puntosRed)
+        .map((item) => item.codigo?.trim().toUpperCase())
+        .filter(Boolean)
+    );
+    for (let seq = 1; seq <= 999; seq++) {
+      const candidate = `${prefix}-P${pNum}-${String(seq).padStart(2, '0')}`;
+      if (!existingCodes.has(candidate)) return candidate;
+    }
+    return `${prefix}-P${pNum}-${Date.now().toString().slice(-4)}`;
+  };
 
   // Cargar modelos y resolver ID de puerto switch
   useEffect(() => {
@@ -342,31 +361,27 @@ export const AsociarServicioDialog: React.FC<AsociarServicioDialogProps> = ({
       setSearchQuery('');
       setSelectedExistenteId(null);
       setIsCodeManuallyEdited(false);
+      setSubmitError(null);
 
       if (initial && initial !== 'solo_cable') {
-        const option = KIND_OPTIONS.find((k) => k.kind === initial);
-        const prefix = option ? option.codePrefix : 'PR';
-        const pNum = String(puerto_patch || puerto_switch || 1).padStart(2, '0');
-        setCodigoPunto(`${prefix}-P${pNum}-01`);
+        setCodigoPunto(buildUniqueSuggestedCode(initial));
       } else {
         setCodigoPunto('');
       }
     }
-  }, [isOpen, uso_vlan, puerto_patch, puerto_switch, puntoRedId, puntosRed, activeTabProp, subTabProp]);
+  }, [isOpen, uso_vlan, puerto_patch, puerto_switch, puntoRedId, puntosRed, camaras, activeTabProp, subTabProp]);
 
   // Autogenerar código al cambiar de kind si no ha sido editado manualmente
   const handleSelectKind = (kind: ServicioKind) => {
     setSelectedKind(kind);
     setIsPreselectedActive(kind === preselectedKind);
     setSelectedExistenteId(null);
+    setSubmitError(null);
 
     if (kind === 'solo_cable') {
       setCodigoPunto('');
     } else if (!isCodeManuallyEdited || !codigoPunto.trim()) {
-      const option = KIND_OPTIONS.find((k) => k.kind === kind);
-      const prefix = option ? option.codePrefix : 'PR';
-      const pNum = String(puerto_patch).padStart(2, '0');
-      setCodigoPunto(`${prefix}-P${pNum}-01`);
+      setCodigoPunto(buildUniqueSuggestedCode(kind));
     }
   };
 
@@ -456,6 +471,17 @@ export const AsociarServicioDialog: React.FC<AsociarServicioDialogProps> = ({
     });
   }, [camaras, searchQuery]);
 
+  // Detección de código duplicado antes de enviar (evita error 409 Conflict / 23505)
+  const duplicateExistingItem = useMemo(() => {
+    if (activeTab !== 'nuevo' || !selectedKind || selectedKind === 'solo_cable') return null;
+    const normalized = codigoPunto.trim().toUpperCase();
+    if (!normalized) return null;
+    if (isCctvKind) {
+      return camaras.find((c) => c.codigo?.trim().toUpperCase() === normalized) || null;
+    }
+    return puntosRed.find((p) => p.codigo?.trim().toUpperCase() === normalized) || null;
+  }, [activeTab, selectedKind, codigoPunto, isCctvKind, camaras, puntosRed]);
+
   // Validación para habilitar el botón primario del Footer
   const isFormValid = useMemo(() => {
     // Si hay un switch y no tiene VLAN, requiere confirmación explícita
@@ -472,7 +498,7 @@ export const AsociarServicioDialog: React.FC<AsociarServicioDialogProps> = ({
     }
 
     if (activeTab === 'nuevo') {
-      return Boolean(codigoPunto.trim());
+      return Boolean(codigoPunto.trim()) && !duplicateExistingItem;
     }
 
     if (activeTab === 'existente') {
@@ -480,37 +506,48 @@ export const AsociarServicioDialog: React.FC<AsociarServicioDialogProps> = ({
     }
 
     return false;
-  }, [hasSwitch, hasVlan, confirmNoVlan, selectedKind, activeTab, codigoPunto, selectedExistenteId]);
+  }, [hasSwitch, hasVlan, confirmNoVlan, selectedKind, activeTab, codigoPunto, duplicateExistingItem, selectedExistenteId]);
 
-  // Handler de envío final
+  // Handler de envío final (solo cierra si la operación finaliza sin errores)
   const handleSubmit = async () => {
-    if (!isFormValid || !selectedKind) return;
+    if (!isFormValid || !selectedKind || submitting) return;
 
-    if (selectedKind === 'solo_cable') {
-      await onConnectSoloCable?.();
-      onClose();
-      return;
-    }
+    try {
+      setSubmitting(true);
+      setSubmitError(null);
 
-    if (activeTab === 'nuevo') {
-      await onCreateNuevoPunto?.({
-        codigo: codigoPunto.trim().toUpperCase(),
-        tipo_punto: selectedKind,
-        ubicacion: ubicacionPunto.trim() || undefined,
-        modelo_id: (selectedKind === 'wifi_ap' || selectedKind === 'camara_cctv') ? (selectedModeloId || null) : undefined,
-        alimentacion: (selectedKind === 'wifi_ap' || selectedKind === 'camara_cctv') ? (selectedAlimentacion || null) : undefined,
-      });
-      onClose();
-      return;
-    }
-
-    if (activeTab === 'existente' && selectedExistenteId) {
-      if (isCctvKind) {
-        await onSelectExistenteCamara?.(selectedExistenteId);
-      } else {
-        await onSelectExistentePunto?.(selectedExistenteId);
+      if (selectedKind === 'solo_cable') {
+        const res = await onConnectSoloCable?.();
+        if (res === false) return;
+        onClose();
+        return;
       }
-      onClose();
+
+      if (activeTab === 'nuevo') {
+        const res = await onCreateNuevoPunto?.({
+          codigo: codigoPunto.trim().toUpperCase(),
+          tipo_punto: selectedKind,
+          ubicacion: ubicacionPunto.trim() || undefined,
+          modelo_id: (selectedKind === 'wifi_ap' || selectedKind === 'camara_cctv') ? (selectedModeloId || null) : undefined,
+          alimentacion: (selectedKind === 'wifi_ap' || selectedKind === 'camara_cctv') ? (selectedAlimentacion || null) : undefined,
+        });
+        if (res === false) return;
+        onClose();
+        return;
+      }
+
+      if (activeTab === 'existente' && selectedExistenteId) {
+        const res = isCctvKind
+          ? await onSelectExistenteCamara?.(selectedExistenteId)
+          : await onSelectExistentePunto?.(selectedExistenteId);
+        if (res === false) return;
+        onClose();
+      }
+    } catch (err: any) {
+      console.error('Error al guardar en AsociarServicioDialog:', err);
+      setSubmitError(err?.message || 'No se pudo completar la operación en base de datos.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -893,11 +930,51 @@ export const AsociarServicioDialog: React.FC<AsociarServicioDialogProps> = ({
                         onChange={(e) => {
                           setCodigoPunto(e.target.value.toUpperCase());
                           setIsCodeManuallyEdited(true);
+                          setSubmitError(null);
                         }}
                         placeholder="ej. PR-FUNC-P15-01"
-                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg font-mono font-bold text-slate-900 text-xs focus:ring-2 focus:outline-none uppercase tracking-wide"
+                        className={`w-full px-3 py-2 bg-white border rounded-lg font-mono font-bold text-slate-900 text-xs focus:ring-2 focus:outline-none uppercase tracking-wide ${
+                          duplicateExistingItem ? 'border-red-400 focus:ring-red-200' : 'border-slate-300'
+                        }`}
                       />
                     </div>
+                    {duplicateExistingItem && (
+                      <div className="mt-2 p-2.5 bg-red-50 border border-red-200 rounded-lg text-[11px] font-sans text-red-900 space-y-1.5">
+                        <div className="flex items-start gap-1.5 font-semibold">
+                          <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" />
+                          <span>
+                            El código <strong>{duplicateExistingItem.codigo}</strong> ya existe en la base de datos. Cámbialo por uno único o asocia ese registro existente.
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-2 pl-5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('existente');
+                              setSelectedExistenteId(duplicateExistingItem.id);
+                              setSearchQuery(duplicateExistingItem.codigo);
+                              setSubmitError(null);
+                            }}
+                            className="px-2 py-1 bg-white hover:bg-red-100 text-red-800 border border-red-300 rounded font-semibold cursor-pointer"
+                          >
+                            Usar "{duplicateExistingItem.codigo}" existente
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (selectedKind) {
+                                setCodigoPunto(buildUniqueSuggestedCode(selectedKind));
+                                setIsCodeManuallyEdited(false);
+                                setSubmitError(null);
+                              }
+                            }}
+                            className="px-2 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded font-semibold cursor-pointer"
+                          >
+                            Sugerir código disponible
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Ubicación específica opcional */}
@@ -1119,6 +1196,12 @@ export const AsociarServicioDialog: React.FC<AsociarServicioDialogProps> = ({
               </p>
             </div>
           )}
+          {submitError && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800 flex items-start gap-2 font-sans">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <span>{submitError}</span>
+            </div>
+          )}
         </div>
 
         {/* ======================================================== */}
@@ -1135,15 +1218,15 @@ export const AsociarServicioDialog: React.FC<AsociarServicioDialogProps> = ({
 
           <button
             type="button"
-            disabled={!isFormValid || loading}
+            disabled={!isFormValid || loading || submitting}
             onClick={handleSubmit}
             className={`px-5 py-2 text-xs font-bold font-mono rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer ${
-              !isFormValid || loading
+              !isFormValid || loading || submitting
                 ? 'bg-slate-300 text-slate-500 cursor-not-allowed shadow-none'
                 : 'text-white hover:brightness-105 active:scale-98 shadow-md'
             }`}
             style={
-              isFormValid && !loading
+              isFormValid && !loading && !submitting
                 ? {
                     backgroundColor: hasSwitch && hasVlan ? vlanColor : '#2563eb',
                     boxShadow: `0 4px 14px ${hasSwitch && hasVlan ? vlanColor : '#2563eb'}40`,
@@ -1153,7 +1236,7 @@ export const AsociarServicioDialog: React.FC<AsociarServicioDialogProps> = ({
           >
             <CheckCircle2 className="w-4 h-4" />
             <span>
-              {loading
+              {loading || submitting
                 ? 'Guardando...'
                 : selectedKind === 'solo_cable'
                 ? 'Fijar Enlace Físico'

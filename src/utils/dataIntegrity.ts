@@ -57,6 +57,120 @@ const isValidUuid = (val?: string | null): boolean =>
   Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val.trim()));
 
 /**
+ * Pagina automáticamente consultas Supabase para superar el límite por defecto de 1000 filas.
+ */
+export async function fetchAllRows<T = any>(
+  table: string,
+  columns: string,
+  eqFilterOrOpts?:
+    | { col: string; val: string }
+    | { eq?: { col: string; val: string }; orderBy?: { col: string; ascending?: boolean } }
+): Promise<T[]> {
+  const PAGE_SIZE = 1000;
+  const all: T[] = [];
+  let from = 0;
+
+  const eqFilter =
+    eqFilterOrOpts && 'col' in eqFilterOrOpts
+      ? eqFilterOrOpts
+      : eqFilterOrOpts?.eq;
+  const orderBy =
+    eqFilterOrOpts && !('col' in eqFilterOrOpts)
+      ? eqFilterOrOpts.orderBy
+      : undefined;
+
+  while (true) {
+    let query = supabase.from(table).select(columns).range(from, from + PAGE_SIZE - 1);
+    if (eqFilter) {
+      query = query.eq(eqFilter.col, eqFilter.val);
+    }
+    if (orderBy) {
+      query = query.order(orderBy.col, { ascending: orderBy.ascending ?? true });
+    }
+    const { data, error } = await query;
+    if (error) {
+      console.error(`Error fetching ${table} [${from}..${from + PAGE_SIZE - 1}]:`, error);
+      throw error;
+    }
+    const batch = (data || []) as T[];
+    all.push(...batch);
+    if (batch.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+
+  return all;
+}
+
+/**
+ * Desactiva filas en tramo_cross_connect tolerando instancias sin columna fecha_desconexion.
+ */
+async function deactivateCrossConnects(
+  filterType: 'ids' | 'swPorts' | 'ppPorts',
+  ids: string[],
+  nowIso: string
+): Promise<void> {
+  if (ids.length === 0) return;
+
+  const runUpdate = async (withTimestamp: boolean) => {
+    const payload = withTimestamp
+      ? { estado: 'inactivo', fecha_desconexion: nowIso }
+      : { estado: 'inactivo' };
+
+    let query = supabase.from('tramo_cross_connect').update(payload);
+    if (filterType === 'ids') {
+      query = query.in('id', ids);
+    } else if (filterType === 'swPorts') {
+      query = query.in('puerto_switch_id', ids).eq('estado', 'activo');
+    } else {
+      query = query.in('puerto_patch_panel_id', ids).eq('estado', 'activo');
+    }
+    return query;
+  };
+
+  const { error } = await runUpdate(true);
+  if (error) {
+    const msg = error.message || '';
+    if (msg.includes('fecha_desconexion') || error.code === 'PGRST204') {
+      const retry = await runUpdate(false);
+      if (retry.error) throw retry.error;
+    } else {
+      throw error;
+    }
+  }
+}
+
+/**
+ * Cierra filas en conexiones_logicas usando únicamente columnas garantizadas (estado = 'inactiva').
+ */
+async function deactivateLogicalConnectionsByFilter(
+  filterCol: 'id' | 'roseta_id' | 'dispositivo_id',
+  ids: string[],
+  onlyActive: boolean = true
+): Promise<void> {
+  if (ids.length === 0) return;
+
+  let query = supabase.from('conexiones_logicas').update({ estado: 'inactiva' }).in(filterCol, ids);
+  if (onlyActive) {
+    query = query.eq('estado', 'activa');
+  }
+  const { error } = await query;
+
+  if (error) {
+    // Si existiera restricción única que impida pasar a 'inactiva' cuando ya hay historial inactivo, eliminar la fila conflictiva
+    if (error.code === '23505') {
+      let delQuery = supabase.from('conexiones_logicas').delete().in(filterCol, ids);
+      if (onlyActive) {
+        delQuery = delQuery.eq('estado', 'activa');
+      }
+      const { error: delErr } = await delQuery;
+      if (delErr) throw delErr;
+      return;
+    }
+    throw error;
+  }
+}
+
+/**
  * Desconecta limpiamente enlaces físicos, troncales y conexiones lógicas
  * cuando uno o más dispositivos salen de operación ('en_bodega', 'retirado_pendiente_bodega', 'dado_de_baja').
  */
@@ -80,20 +194,16 @@ export async function cleanupDeviceConnectionsOnRetire(items: LifecycleItemRef[]
 
     // Desactivar tramo_cross_connect activos en los puertos del switch retirado
     if (swPortIds.length > 0) {
-      await supabase
-        .from('tramo_cross_connect')
-        .update({ estado: 'inactivo', fecha_desconexion: nowIso })
-        .in('puerto_switch_id', swPortIds)
-        .eq('estado', 'activo');
+      await deactivateCrossConnects('swPorts', swPortIds, nowIso).catch(e =>
+        console.warn('Error desactivando cross-connects de switch:', e)
+      );
     }
 
     // Desactivar tramo_cross_connect, tramo_horizontal y conexiones_logicas de patch panels retirados
     if (ppPortIds.length > 0) {
-      await supabase
-        .from('tramo_cross_connect')
-        .update({ estado: 'inactivo', fecha_desconexion: nowIso })
-        .in('puerto_patch_panel_id', ppPortIds)
-        .eq('estado', 'activo');
+      await deactivateCrossConnects('ppPorts', ppPortIds, nowIso).catch(e =>
+        console.warn('Error desactivando cross-connects de patch panel:', e)
+      );
 
       const { data: activeThs } = await supabase
         .from('tramo_horizontal')
@@ -110,11 +220,9 @@ export async function cleanupDeviceConnectionsOnRetire(items: LifecycleItemRef[]
           .in('id', thIds);
 
         if (rosetaIds.length > 0) {
-          await supabase
-            .from('conexiones_logicas')
-            .update({ estado: 'inactiva', fecha_desconexion: nowIso })
-            .in('roseta_id', rosetaIds)
-            .eq('estado', 'activa');
+          await deactivateLogicalConnectionsByFilter('roseta_id', rosetaIds, true).catch(e =>
+            console.warn('Error cerrando conexiones lógicas de rosetas:', e)
+          );
         }
       }
     }
@@ -147,11 +255,9 @@ export async function cleanupDeviceConnectionsOnRetire(items: LifecycleItemRef[]
   // 2. Limpieza de Cámaras y Puntos de Red retirados
   const endpointIds = [...camaraIds, ...puntoIds];
   if (endpointIds.length > 0) {
-    await supabase
-      .from('conexiones_logicas')
-      .update({ estado: 'inactiva', fecha_desconexion: nowIso })
-      .in('dispositivo_id', endpointIds)
-      .eq('estado', 'activa');
+    await deactivateLogicalConnectionsByFilter('dispositivo_id', endpointIds, true).catch(e =>
+      console.warn('Error cerrando conexiones lógicas de dispositivos retirados:', e)
+    );
   }
 }
 
@@ -164,7 +270,6 @@ export async function deactivatePreviousLogicalConnections(
   targetRosetaId?: string | null
 ): Promise<void> {
   if (!isValidUuid(dispositivoId)) return;
-  const nowIso = new Date().toISOString();
 
   try {
     const { data: activeConns } = await supabase
@@ -178,10 +283,7 @@ export async function deactivatePreviousLogicalConnections(
     );
 
     if (toDeactivate.length > 0) {
-      await supabase
-        .from('conexiones_logicas')
-        .update({ estado: 'inactiva', fecha_desconexion: nowIso })
-        .in('id', toDeactivate.map(c => c.id));
+      await deactivateLogicalConnectionsByFilter('id', toDeactivate.map(c => c.id), false);
     }
 
     // Si otra conexión activa apuntaba a la misma roseta con otro dispositivo, también liberarla
@@ -196,10 +298,7 @@ export async function deactivatePreviousLogicalConnections(
         c => c.dispositivo_id !== dispositivoId
       );
       if (conflictingRosetaConns.length > 0) {
-        await supabase
-          .from('conexiones_logicas')
-          .update({ estado: 'inactiva', fecha_desconexion: nowIso })
-          .in('id', conflictingRosetaConns.map(c => c.id));
+        await deactivateLogicalConnectionsByFilter('id', conflictingRosetaConns.map(c => c.id), false);
       }
     }
   } catch (err) {
@@ -339,42 +438,30 @@ export async function purgeDevicesPermanently(items: LifecycleItemRef[]): Promis
  */
 export async function scanDatabaseIntegrity(): Promise<IntegrityAuditSummary> {
   const [
-    { data: racksData },
-    { data: equiposData },
-    { data: camarasData },
-    { data: puntosData },
-    { data: swPortsData },
-    { data: ppPortsData },
-    { data: crossData },
-    { data: horizData },
-    { data: rosetasData },
-    { data: conexionesData },
-    { data: enlacesData },
+    racks,
+    equipos,
+    camaras,
+    puntos,
+    swPorts,
+    ppPorts,
+    cross,
+    horiz,
+    rosetas,
+    conexiones,
+    enlaces,
   ] = await Promise.all([
-    supabase.from('racks').select('id, codigo'),
-    supabase.from('equipos').select('id, codigo, tipo, rack_id, puertos_totales, estado_ciclo_vida'),
-    supabase.from('camaras').select('id, codigo, rack_id, patch_panel_id, puerto_patch, switch_id, puerto_switch, nvr_id, canal_nvr, estado_ciclo_vida'),
-    supabase.from('puntos_red').select('id, codigo, rack_id, patch_panel_id, puerto_patch, switch_id, puerto_switch_id, estado_ciclo_vida'),
-    supabase.from('puertos_switch').select('id, switch_id, numero_puerto, tipo_puerto'),
-    supabase.from('puertos_patch_panel').select('id, patch_panel_id, numero_puerto'),
-    supabase.from('tramo_cross_connect').select('id, puerto_switch_id, puerto_patch_panel_id, estado, created_at').eq('estado', 'activo'),
-    supabase.from('tramo_horizontal').select('id, puerto_patch_panel_id, roseta_id, estado, created_at').eq('estado', 'activo'),
-    supabase.from('rosetas').select('id, codigo'),
-    supabase.from('conexiones_logicas').select('id, roseta_id, dispositivo_id, dispositivo_codigo, dispositivo_tipo, estado, created_at').eq('estado', 'activa'),
-    supabase.from('enlaces_switch').select('id, switch_origen_id, switch_destino_id, puerto_origen_id, puerto_destino_id'),
+    fetchAllRows('racks', 'id, codigo'),
+    fetchAllRows('equipos', 'id, codigo, tipo, rack_id, puertos_totales, puertos_sfp_totales, estado_ciclo_vida'),
+    fetchAllRows('camaras', 'id, codigo, rack_id, patch_panel_id, puerto_patch, switch_id, puerto_switch, nvr_id, canal_nvr, estado_ciclo_vida'),
+    fetchAllRows('puntos_red', 'id, codigo, rack_id, patch_panel_id, puerto_patch, switch_id, puerto_switch_id, estado_ciclo_vida'),
+    fetchAllRows('puertos_switch', 'id, switch_id, numero_puerto, tipo_puerto'),
+    fetchAllRows('puertos_patch_panel', 'id, patch_panel_id, numero_puerto'),
+    fetchAllRows('tramo_cross_connect', 'id, puerto_switch_id, puerto_patch_panel_id, estado, created_at', { col: 'estado', val: 'activo' }),
+    fetchAllRows('tramo_horizontal', 'id, puerto_patch_panel_id, roseta_id, estado, created_at', { col: 'estado', val: 'activo' }),
+    fetchAllRows('rosetas', 'id, codigo'),
+    fetchAllRows('conexiones_logicas', 'id, roseta_id, dispositivo_id, dispositivo_codigo, dispositivo_tipo, estado, created_at', { col: 'estado', val: 'activa' }),
+    fetchAllRows('enlaces_switch', 'id, switch_origen_id, switch_destino_id, puerto_origen_id, puerto_destino_id'),
   ]);
-
-  const racks = racksData || [];
-  const equipos = equiposData || [];
-  const camaras = camarasData || [];
-  const puntos = puntosData || [];
-  const swPorts = swPortsData || [];
-  const ppPorts = ppPortsData || [];
-  const cross = crossData || [];
-  const horiz = horizData || [];
-  const rosetas = rosetasData || [];
-  const conexiones = conexionesData || [];
-  const enlaces = enlacesData || [];
 
   const rackMap = new Map(racks.map(r => [r.id, r]));
   const equipoMap = new Map(equipos.map(e => [e.id, e]));
@@ -777,18 +864,27 @@ export async function scanDatabaseIntegrity(): Promise<IntegrityAuditSummary> {
   const missingSwPortsItems: IntegrityIssueItem[] = [];
   equipos.forEach(eq => {
     if (eq.tipo !== 'switch' || !isEqInstalled(eq)) return;
-    const total = eq.puertos_totales || 24;
-    const existingNums = new Set(swPorts.filter(p => p.switch_id === eq.id).map(p => p.numero_puerto));
+    const totalRj45 =
+      eq.puertos_totales !== null && eq.puertos_totales !== undefined
+        ? Number(eq.puertos_totales)
+        : 24;
+    if (totalRj45 <= 0) return;
+
+    const existingRj45Nums = new Set(
+      swPorts
+        .filter(p => p.switch_id === eq.id && p.tipo_puerto !== 'sfp')
+        .map(p => p.numero_puerto)
+    );
     let missing = 0;
-    for (let n = 1; n <= total; n++) {
-      if (!existingNums.has(n)) missing++;
+    for (let n = 1; n <= totalRj45; n++) {
+      if (!existingRj45Nums.has(n)) missing++;
     }
     if (missing > 0) {
       missingSwPortsEqIds.push(eq.id);
       missingSwPortsItems.push({
         id: eq.id,
         label: `Switch ${eq.codigo}`,
-        detail: `Faltan ${missing} de ${total} puertos físicos en puertos_switch`,
+        detail: `Faltan ${missing} de ${totalRj45} puertos RJ45 en puertos_switch`,
       });
     }
   });
@@ -842,11 +938,7 @@ export async function repairIntegrityIssues(
         case 'cross_connect_huerfano':
         case 'cross_connect_duplicado': {
           if (issue.rawIds.length > 0) {
-            const { error } = await supabase
-              .from('tramo_cross_connect')
-              .update({ estado: 'inactivo', fecha_desconexion: nowIso })
-              .in('id', issue.rawIds);
-            if (error) throw error;
+            await deactivateCrossConnects('ids', issue.rawIds, nowIso);
             repairedCount += issue.rawIds.length;
             actions.push(`Desactivados ${issue.rawIds.length} registro(s) en tramo_cross_connect.`);
           }
@@ -870,11 +962,7 @@ export async function repairIntegrityIssues(
         case 'conexion_logica_huerfana':
         case 'conexion_logica_duplicada': {
           if (issue.rawIds.length > 0) {
-            const { error } = await supabase
-              .from('conexiones_logicas')
-              .update({ estado: 'inactiva', fecha_desconexion: nowIso })
-              .in('id', issue.rawIds);
-            if (error) throw error;
+            await deactivateLogicalConnectionsByFilter('id', issue.rawIds, false);
             repairedCount += issue.rawIds.length;
             actions.push(`Cerradas ${issue.rawIds.length} conexión(es) lógica(s) huérfana(s)/duplicada(s).`);
           }
@@ -933,18 +1021,18 @@ export async function repairIntegrityIssues(
         }
 
         case 'referencia_equipo_roto': {
-          const [{ data: racksData }, { data: equiposData }, { data: swPortsData }] = await Promise.all([
-            supabase.from('racks').select('id'),
-            supabase.from('equipos').select('id, rack_id, estado_ciclo_vida'),
-            supabase.from('puertos_switch').select('id'),
+          const [racksData, equiposData, swPortsData] = await Promise.all([
+            fetchAllRows<{ id: string }>('racks', 'id'),
+            fetchAllRows<{ id: string; rack_id: string | null; estado_ciclo_vida: string | null }>('equipos', 'id, rack_id, estado_ciclo_vida'),
+            fetchAllRows<{ id: string }>('puertos_switch', 'id'),
           ]);
-          const validRackIds = new Set((racksData || []).map(r => r.id));
+          const validRackIds = new Set(racksData.map(r => r.id));
           const validEqIds = new Set(
-            (equiposData || [])
+            equiposData
               .filter(e => e.rack_id && validRackIds.has(e.rack_id) && (!e.estado_ciclo_vida || e.estado_ciclo_vida === 'instalado'))
               .map(e => e.id)
           );
-          const validSwPortIds = new Set((swPortsData || []).map(p => p.id));
+          const validSwPortIds = new Set(swPortsData.map(p => p.id));
 
           const { brokenCamFixIds = [], brokenPuntoFixIds = [] } = issue.meta || {};
           if (brokenCamFixIds.length > 0) {
@@ -1020,27 +1108,52 @@ export async function repairIntegrityIssues(
 
         case 'puertos_switch_faltantes': {
           if (issue.rawIds.length > 0) {
-            const [{ data: eqs }, { data: existingPorts }] = await Promise.all([
-              supabase.from('equipos').select('id, puertos_totales').in('id', issue.rawIds),
-              supabase.from('puertos_switch').select('switch_id, numero_puerto').in('switch_id', issue.rawIds),
-            ]);
-            const toInsert: { switch_id: string; numero_puerto: number; tipo_puerto: string }[] = [];
+            const { data: eqs } = await supabase
+              .from('equipos')
+              .select('id, puertos_totales')
+              .in('id', issue.rawIds);
+
+            let createdPortsTotal = 0;
+            let fixedSwitchesCount = 0;
+
             for (const eq of eqs || []) {
-              const total = eq.puertos_totales || 24;
-              const existingSet = new Set(
-                (existingPorts || []).filter(p => p.switch_id === eq.id).map(p => p.numero_puerto)
+              const totalRj45 =
+                eq.puertos_totales !== null && eq.puertos_totales !== undefined
+                  ? Number(eq.puertos_totales)
+                  : 24;
+              if (totalRj45 <= 0) continue;
+
+              const { data: existingPorts } = await supabase
+                .from('puertos_switch')
+                .select('numero_puerto, tipo_puerto')
+                .eq('switch_id', eq.id);
+
+              const existingRj45Set = new Set(
+                (existingPorts || [])
+                  .filter(p => p.tipo_puerto !== 'sfp')
+                  .map(p => p.numero_puerto)
               );
-              for (let n = 1; n <= total; n++) {
-                if (!existingSet.has(n)) {
-                  toInsert.push({ switch_id: eq.id, numero_puerto: n, tipo_puerto: 'rj45' });
+
+              const switchInsert: { switch_id: string; numero_puerto: number; tipo_puerto: string }[] = [];
+              for (let n = 1; n <= totalRj45; n++) {
+                if (!existingRj45Set.has(n)) {
+                  switchInsert.push({ switch_id: eq.id, numero_puerto: n, tipo_puerto: 'rj45' });
                 }
               }
+
+              if (switchInsert.length > 0) {
+                const { error } = await supabase.from('puertos_switch').insert(switchInsert);
+                if (error) throw error;
+                createdPortsTotal += switchInsert.length;
+                fixedSwitchesCount++;
+              }
             }
-            if (toInsert.length > 0) {
-              const { error } = await supabase.from('puertos_switch').insert(toInsert);
-              if (error) throw error;
-              repairedCount += issue.rawIds.length;
-              actions.push(`Generados ${toInsert.length} puerto(s) físicos faltantes en ${issue.rawIds.length} switch(es).`);
+
+            if (createdPortsTotal > 0) {
+              repairedCount += fixedSwitchesCount;
+              actions.push(`Generados ${createdPortsTotal} puerto(s) físicos faltantes en ${fixedSwitchesCount} switch(es).`);
+            } else {
+              actions.push(`Todos los switches verificados ya contaban con sus puertos generados.`);
             }
           }
           break;

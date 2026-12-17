@@ -20,6 +20,7 @@ import {
   Zap
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { fetchAllRows } from '../utils/dataIntegrity';
 import { Marca, Modelo, Proveedor, TipoEquipo, Vlan, formatSwitchPorts } from '../types/database';
 import { EditarVlanDialog } from './EditarVlanDialog';
 import { 
@@ -126,18 +127,18 @@ export const CatalogsView: React.FC = () => {
         { data: marcasData },
         { data: modelosData },
         { data: provData },
-        { data: allEquipos },
-        { data: allCamaras },
+        allEquipos,
+        allCamaras,
         { data: vlansData },
-        { data: allSwitchPorts },
+        allSwitchPorts,
       ] = await Promise.all([
         supabase.from('marcas').select('*').order('nombre'),
         supabase.from('modelos').select('*, marca:marcas(*)').order('nombre'),
         supabase.from('proveedores').select('*').order('nombre'),
-        supabase.from('equipos').select('id, marca_id, modelo_id, proveedor_compra_id, proveedor_instalacion_id'),
-        supabase.from('camaras').select('id, marca_id, modelo_id, proveedor_compra_id, proveedor_instalacion_id, codigo'),
+        fetchAllRows('equipos', 'id, marca_id, modelo_id, proveedor_compra_id, proveedor_instalacion_id'),
+        fetchAllRows('camaras', 'id, marca_id, modelo_id, proveedor_compra_id, proveedor_instalacion_id, codigo'),
         supabase.from('vlans').select('*').order('numero'),
-        supabase.from('puertos_switch').select('id, vlan, vlan_id, numero_puerto, switch_id'),
+        fetchAllRows('puertos_switch', 'id, vlan, vlan_id, numero_puerto, switch_id'),
       ]);
 
       const loadedMarcas = marcasData || [];

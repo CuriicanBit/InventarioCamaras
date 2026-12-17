@@ -40,7 +40,7 @@ import { parsePoePorts } from '../utils/poeUtils';
 import { AsociarServicioDialog } from './AsociarServicioDialog';
 import { DeviceBodegaDrawer } from './DeviceBodegaDrawer';
 import { ImportDevicesModal } from './ImportDevicesModal';
-import { deactivatePreviousLogicalConnections } from '../utils/dataIntegrity';
+import { deactivatePreviousLogicalConnections, fetchAllRows } from '../utils/dataIntegrity';
 
 export const formatPoeEstandarShort = (val?: string | null): string => {
   if (!val) return '';
@@ -343,30 +343,29 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
       setLoading(true);
       const [
         { data: eqData },
-        { data: mapeoData },
+        loadedMapeo,
         { data: pisosData },
         { data: edificiosData },
         { data: histData },
         { data: vlansData },
-        { data: rosetasData },
-        { data: realCamarasData },
-        { data: realPuntosData },
-        { data: activeConexionesData }
+        rosetasData,
+        realCamarasData,
+        realPuntosData,
+        activeConexionesData
       ] = await Promise.all([
         supabase.from('equipos').select('*, marca_rel:marcas(*), modelo_rel:modelos(*)').eq('rack_id', currentRack.id),
-        supabase.from('v_mapeo_puertos_completo').select('*'),
+        fetchAllRows<MapeoPuertoCompleto>('v_mapeo_puertos_completo', '*'),
         supabase.from('pisos').select('*'),
         supabase.from('edificios').select('*'),
         supabase.from('historial_mantenimiento').select('*').eq('entidad_tipo', 'equipo').order('created_at', { ascending: false }).limit(20),
         supabase.from('vlans').select('*').order('numero'),
-        supabase.from('rosetas').select('*'),
-        supabase.from('camaras').select('*, marca_rel:marcas(*), modelo_rel:modelos(*)'),
-        supabase.from('puntos_red').select('*'),
-        supabase.from('conexiones_logicas').select('id, dispositivo_id, dispositivo_codigo, dispositivo_tipo').eq('estado', 'activa')
+        fetchAllRows('rosetas', '*'),
+        fetchAllRows('camaras', '*, marca_rel:marcas(*), modelo_rel:modelos(*)'),
+        fetchAllRows('puntos_red', '*'),
+        fetchAllRows('conexiones_logicas', 'id, dispositivo_id, dispositivo_codigo, dispositivo_tipo', { col: 'estado', val: 'activa' })
       ]);
 
       const loadedEquipos = eqData || [];
-      const loadedMapeo: MapeoPuertoCompleto[] = (mapeoData as MapeoPuertoCompleto[]) || [];
       const activeConexiones = activeConexionesData || [];
       const conexionById = new Map(activeConexiones.map((cl: any) => [cl.id, cl]));
       setEquipos(loadedEquipos);
@@ -735,8 +734,9 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
           }
         : rawM;
 
-        const isEnlaceVacio = m.estado_visual_puerto === 'enlace_vacio';
+        const hasActiveCrossConnect = Boolean(m.tramo_cross_connect_id && m.cross_connect_estado !== 'inactivo');
         const isOcupado = m.estado_visual_puerto === 'ocupado_con_dispositivo';
+        const isEnlaceVacio = m.estado_visual_puerto === 'enlace_vacio' || (!isOcupado && hasActiveCrossConnect);
 
         const cleanDevCode = m.dispositivo_codigo?.trim().toLowerCase();
         const matchingCam = cleanDevCode ? camaras.find(c => c.codigo?.trim().toLowerCase() === cleanDevCode) : undefined;
@@ -749,26 +749,26 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
           codigo: m.dispositivo_codigo || (m.roseta_codigo ? `Roseta ${m.roseta_codigo}` : (isEnlaceVacio ? 'Enlace Vacío' : '')),
           subtitulo: m.roseta_ubicacion || (m.roseta_codigo ? `Roseta: ${m.roseta_codigo}` : undefined),
           rosetaCodigo: m.roseta_codigo,
-          estadoVisual: m.estado_visual_puerto,
+          estadoVisual: isEnlaceVacio && m.estado_visual_puerto === 'puerto_libre' ? 'enlace_vacio' : m.estado_visual_puerto,
           mapeo: m
         };
 
       if (swEquipo && m.switch_puerto_numero) {
         const swKey = makePortKey(swEquipo.id, m.switch_puerto_numero);
-        if (isOcupado || isEnlaceVacio) {
+        if (isOcupado || isEnlaceVacio || hasActiveCrossConnect) {
           swMap[swKey] = entity;
         }
       }
 
       if (ppEquipo && m.patch_panel_puerto_numero) {
         const ppKey = makePortKey(ppEquipo.id, m.patch_panel_puerto_numero);
-        if (isOcupado || isEnlaceVacio) {
+        if (isOcupado || isEnlaceVacio || hasActiveCrossConnect) {
           ppMap[ppKey] = entity;
         }
       }
 
       // Cable físico entre patch panel y switch
-      if (swEquipo && ppEquipo && m.patch_panel_puerto_numero && m.switch_puerto_numero && (isOcupado || isEnlaceVacio)) {
+      if (swEquipo && ppEquipo && m.patch_panel_puerto_numero && m.switch_puerto_numero && (isOcupado || isEnlaceVacio || hasActiveCrossConnect)) {
         const cableId = m.tramo_cross_connect_id || `conn-${swEquipo.id}-${m.switch_puerto_numero}-${ppEquipo.id}-${m.patch_panel_puerto_numero}`;
 
         conns.push({
@@ -1669,7 +1669,7 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
 
     // 4. Consulta directa a la base de datos si la lista local estuviera desactualizada
     try {
-      const { data: dbRosetas } = await supabase.from('rosetas').select('*');
+      const dbRosetas = await fetchAllRows('rosetas', '*');
       if (dbRosetas && dbRosetas.length > 0) {
         setRosetasList(dbRosetas);
         if (portMapeo?.roseta_codigo) {
@@ -2147,15 +2147,19 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
     patchPort: number,
     switchId: string,
     switchPort: number,
-    camaraId: string
+    camaraId: string,
+    existingCc?: { tramoId: string | null; swPortId: string | null; ppPortId: string | null }
   ) => {
     try {
       setSavingAction(true);
       const pp = equipos.find(e => e.id === patchPanelId);
       const sw = equipos.find(e => e.id === switchId);
 
-      // 1. Asegurar tramo_cross_connect físico entre switch y patch panel
-      const { ppPortId } = await ensureCrossConnect(patchPanelId, patchPort, switchId, switchPort);
+      // 1. Asegurar tramo_cross_connect físico entre switch y patch panel (reutilizando si ya se creó)
+      const ccResult = existingCc?.tramoId
+        ? existingCc
+        : await ensureCrossConnect(patchPanelId, patchPort, switchId, switchPort);
+      const { ppPortId } = ccResult;
 
       // 2. Resolver roseta, asegurar tramo_horizontal y conectar dispositivo mediante RPC
       const targetCam = camaras.find(c => c.id === camaraId);
@@ -2170,7 +2174,7 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
         await handleConnectDispositivoRpc(camaraId, rosetaId, 'Técnico de Terreno');
       }
 
-      // 3. Actualizar registro en camaras
+      // 3. Actualizar registro en camaras (usando maybeSingle para tolerar IDs heredados)
       const switchPortStr = `Fa0/${switchPort}`;
       const { data, error } = await supabase
         .from('camaras')
@@ -2183,11 +2187,11 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
         })
         .eq('id', camaraId)
         .select('*, marca_rel:marcas(*), modelo_rel:modelos(*)')
-        .single();
+        .maybeSingle();
 
       if (error) throw error;
       await loadRackData();
-      showToast(`Conexión física y lógica establecida: Cámara ${data.codigo} a Switch ${sw?.codigo || 'Switch'} [Puerto ${switchPort}]`, 'success');
+      showToast(`Conexión física y lógica establecida: Cámara ${data?.codigo || targetCam?.codigo || ''} a Switch ${sw?.codigo || 'Switch'} [Puerto ${switchPort}]`, 'success');
       scheduleCableRecalc();
     } catch (err: any) {
       console.error('Error creating camera cross-connect:', err);
@@ -2203,15 +2207,19 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
     patchPort: number,
     switchId: string,
     switchPort: number,
-    puntoRedId: string
+    puntoRedId: string,
+    existingCc?: { tramoId: string | null; swPortId: string | null; ppPortId: string | null }
   ) => {
     try {
       setSavingAction(true);
       const pp = equipos.find(e => e.id === patchPanelId);
       const sw = equipos.find(e => e.id === switchId);
 
-      // 1. Asegurar tramo_cross_connect físico entre switch y patch panel
-      const { swPortId, ppPortId } = await ensureCrossConnect(patchPanelId, patchPort, switchId, switchPort);
+      // 1. Asegurar tramo_cross_connect físico entre switch y patch panel (reutilizando si ya se creó)
+      const ccResult = existingCc?.tramoId
+        ? existingCc
+        : await ensureCrossConnect(patchPanelId, patchPort, switchId, switchPort);
+      const { swPortId, ppPortId } = ccResult;
 
       // 2. Resolver roseta, asegurar tramo_horizontal y conectar dispositivo mediante RPC
       const targetPunto = puntosRed.find(p => p.id === puntoRedId);
@@ -2226,7 +2234,7 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
         await handleConnectDispositivoRpc(puntoRedId, rosetaId, 'Técnico de Terreno');
       }
 
-      // 3. Actualizar registro en puntos_red
+      // 3. Actualizar registro en puntos_red (usando maybeSingle para tolerar IDs heredados)
       const effectiveSwPortId = swPortId || switchPortVlanMap[makePortKey(switchId, switchPort)]?.puerto_switch_id || null;
       const { data, error } = await supabase
         .from('puntos_red')
@@ -2239,11 +2247,11 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
         })
         .eq('id', puntoRedId)
         .select('*')
-        .single();
+        .maybeSingle();
 
       if (error) throw error;
       await loadRackData();
-      showToast(`Conexión física y lógica establecida: Punto ${data.codigo} a Switch ${sw?.codigo || 'Switch'} [Puerto ${switchPort}]`, 'success');
+      showToast(`Conexión física y lógica establecida: Punto ${data?.codigo || targetPunto?.codigo || ''} a Switch ${sw?.codigo || 'Switch'} [Puerto ${switchPort}]`, 'success');
       scheduleCableRecalc();
     } catch (err: any) {
       console.error('Error connecting punto red:', err);
@@ -2264,19 +2272,14 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
     ubicacion?: string,
     modeloId?: string | null,
     alimentacion?: string | null
-  ) => {
+  ): Promise<boolean> => {
     try {
       setSavingAction(true);
-      const swPortId = (switchId && switchPort) 
-        ? (switchPortVlanMap[makePortKey(switchId, switchPort)]?.puerto_switch_id || null) 
+      const swPortId = (switchId && switchPort)
+        ? (switchPortVlanMap[makePortKey(switchId, switchPort)]?.puerto_switch_id || null)
         : null;
 
-      // 1. Asegurar enlace físico en tramo_cross_connect únicamente si ambos extremos están definidos
-      if (patchPanelId && switchId && patchPort && switchPort) {
-        await ensureCrossConnect(patchPanelId, patchPort, switchId, switchPort);
-      }
-
-      // 2. Insertar punto de red
+      // 1. Insertar punto de red primero (para no dejar cross-connect huérfano si falla por código duplicado)
       const { data, error } = await supabase
         .from('puntos_red')
         .insert({
@@ -2297,47 +2300,30 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
         .select('*')
         .single();
 
-      if (error) throw error;
+      if (error) {
+        if (error.code === '23505') {
+          throw new Error(`El código "${codigo.trim()}" ya existe en la tabla puntos_red. Usa un código diferente o selecciona "Usar Existente".`);
+        }
+        throw error;
+      }
+
+      // 2. Asegurar enlace físico en tramo_cross_connect únicamente si ambos extremos están definidos
+      let resolvedPpPortId: string | null = null;
+      if (patchPanelId && switchId && patchPort && switchPort) {
+        const ccRes = await ensureCrossConnect(patchPanelId, patchPort, switchId, switchPort);
+        resolvedPpPortId = ccRes.ppPortId;
+        if (!swPortId && ccRes.swPortId) {
+          await supabase.from('puntos_red').update({ puerto_switch_id: ccRes.swPortId }).eq('id', data.id);
+        }
+      }
 
       // 3. Conectar mediante la función RPC a la roseta
       const targetEq = (patchPanelId ? equipos.find(e => e.id === patchPanelId) : null) || (switchId ? equipos.find(e => e.id === switchId) : null);
       const portNumber = patchPort || switchPort || 1;
       const rosetaId = targetEq ? await resolveRosetaId(targetEq, portNumber, data.id, data.codigo) : null;
 
-      // Asegurar que exista el puerto físico y tramo_horizontal en el Patch Panel hacia la roseta
       if (patchPanelId && patchPort && rosetaId) {
-        let ppPortId = null;
-        const { data: existingPpPort } = await supabase.from('puertos_patch_panel')
-          .select('id')
-          .eq('patch_panel_id', patchPanelId)
-          .eq('numero_puerto', patchPort)
-          .maybeSingle();
-
-        if (existingPpPort) {
-          ppPortId = existingPpPort.id;
-        } else {
-          const { data: newPpPort } = await supabase.from('puertos_patch_panel')
-            .insert({ patch_panel_id: patchPanelId, numero_puerto: patchPort, estado_manual: 'ok' })
-            .select('id').single();
-          if (newPpPort) ppPortId = newPpPort.id;
-        }
-
-        if (ppPortId) {
-          const { data: existingTh } = await supabase.from('tramo_horizontal')
-            .select('id')
-            .eq('puerto_patch_panel_id', ppPortId)
-            .eq('estado', 'activo')
-            .maybeSingle();
-
-          if (!existingTh) {
-            await supabase.from('tramo_horizontal').insert({
-              puerto_patch_panel_id: ppPortId,
-              roseta_id: rosetaId,
-              estado: 'activo',
-              estado_verificacion: 'sin_verificar'
-            });
-          }
-        }
+        await ensureHorizontalLink(patchPanelId, patchPort, rosetaId, resolvedPpPortId);
       }
 
       if (rosetaId) {
@@ -2346,9 +2332,11 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
       await loadRackData();
       showToast(`Punto ${data.codigo} registrado exitosamente`, 'success');
       scheduleCableRecalc();
+      return true;
     } catch (err: any) {
       console.error('Error creating nuevo punto red:', err);
       showToast('Error al registrar nuevo punto: ' + (err.message || 'Error de base de datos'), 'error');
+      throw err;
     } finally {
       setSavingAction(false);
     }
@@ -2364,16 +2352,11 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
     ubicacion?: string,
     modeloId?: string | null,
     alimentacion?: string | null
-  ) => {
+  ): Promise<boolean> => {
     try {
       setSavingAction(true);
 
-      // 1. Asegurar enlace físico en tramo_cross_connect únicamente si ambos extremos están definidos
-      if (patchPanelId && switchId && patchPort && switchPort) {
-        await ensureCrossConnect(patchPanelId, patchPort, switchId, switchPort);
-      }
-
-      // 2. Insertar cámara
+      // 1. Insertar cámara primero (para no dejar cross-connect huérfano si falla por código duplicado)
       const { data, error } = await supabase
         .from('camaras')
         .insert({
@@ -2392,47 +2375,27 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
         .select('*, marca_rel:marcas(*), modelo_rel:modelos(*)')
         .single();
 
-      if (error) throw error;
+      if (error) {
+        if (error.code === '23505') {
+          throw new Error(`El código "${codigo.trim()}" ya existe en la tabla camaras. Usa un código diferente o selecciona "Usar Existente".`);
+        }
+        throw error;
+      }
+
+      // 2. Asegurar enlace físico en tramo_cross_connect únicamente si ambos extremos están definidos
+      let resolvedPpPortId: string | null = null;
+      if (patchPanelId && switchId && patchPort && switchPort) {
+        const ccRes = await ensureCrossConnect(patchPanelId, patchPort, switchId, switchPort);
+        resolvedPpPortId = ccRes.ppPortId;
+      }
 
       // 3. Conectar mediante la función RPC a la roseta
       const targetEq = (patchPanelId ? equipos.find(e => e.id === patchPanelId) : null) || (switchId ? equipos.find(e => e.id === switchId) : null);
       const portNumber = patchPort || switchPort || 1;
       const rosetaId = targetEq ? await resolveRosetaId(targetEq, portNumber, data.id, data.codigo) : null;
 
-      // Asegurar que exista el puerto físico y tramo_horizontal en el Patch Panel hacia la roseta
       if (patchPanelId && patchPort && rosetaId) {
-        let ppPortId = null;
-        const { data: existingPpPort } = await supabase.from('puertos_patch_panel')
-          .select('id')
-          .eq('patch_panel_id', patchPanelId)
-          .eq('numero_puerto', patchPort)
-          .maybeSingle();
-
-        if (existingPpPort) {
-          ppPortId = existingPpPort.id;
-        } else {
-          const { data: newPpPort } = await supabase.from('puertos_patch_panel')
-            .insert({ patch_panel_id: patchPanelId, numero_puerto: patchPort, estado_manual: 'ok' })
-            .select('id').single();
-          if (newPpPort) ppPortId = newPpPort.id;
-        }
-
-        if (ppPortId) {
-          const { data: existingTh } = await supabase.from('tramo_horizontal')
-            .select('id')
-            .eq('puerto_patch_panel_id', ppPortId)
-            .eq('estado', 'activo')
-            .maybeSingle();
-
-          if (!existingTh) {
-            await supabase.from('tramo_horizontal').insert({
-              puerto_patch_panel_id: ppPortId,
-              roseta_id: rosetaId,
-              estado: 'activo',
-              estado_verificacion: 'sin_verificar'
-            });
-          }
-        }
+        await ensureHorizontalLink(patchPanelId, patchPort, rosetaId, resolvedPpPortId);
       }
 
       if (rosetaId) {
@@ -2441,9 +2404,11 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
       await loadRackData();
       showToast(`Cámara ${data.codigo} creada exitosamente`, 'success');
       scheduleCableRecalc();
+      return true;
     } catch (err: any) {
       console.error('Error creating nueva camara:', err);
       showToast('Error al registrar nueva cámara: ' + (err.message || 'Error de base de datos'), 'error');
+      throw err;
     } finally {
       setSavingAction(false);
     }
@@ -2459,18 +2424,18 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
     draggedPuntoRedId?: string
   ) => {
     // 1. Asegurar SIEMPRE el enlace físico primero (crea la línea y limpia fantasmas)
-    const { tramoId, errorMsg: ccErr } = await ensureCrossConnect(patchPanelId, patchPort, switchId, switchPort);
-    if (!tramoId) {
-      showToast(ccErr ? `Error al crear el cable: ${ccErr}` : 'Error de base de datos al intentar crear el cable.', 'error');
+    const ccResult = await ensureCrossConnect(patchPanelId, patchPort, switchId, switchPort);
+    if (!ccResult.tramoId) {
+      showToast(ccResult.errorMsg ? `Error al crear el cable: ${ccResult.errorMsg}` : 'Error de base de datos al intentar crear el cable.', 'error');
       return;
     }
 
     if (draggedCamaraId) {
-      await handleConnectCamera(patchPanelId, patchPort, switchId, switchPort, draggedCamaraId);
+      await handleConnectCamera(patchPanelId, patchPort, switchId, switchPort, draggedCamaraId, ccResult);
       return;
     }
     if (draggedPuntoRedId) {
-      await handleConnectPuntoRed(patchPanelId, patchPort, switchId, switchPort, draggedPuntoRedId);
+      await handleConnectPuntoRed(patchPanelId, patchPort, switchId, switchPort, draggedPuntoRedId, ccResult);
       return;
     }
 
@@ -2481,25 +2446,25 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
 
     if (existingPatchEntity?.camara || existingSwitchEntity?.camara) {
       const cam = existingPatchEntity?.camara || existingSwitchEntity?.camara;
-      await handleConnectCamera(patchPanelId, patchPort, switchId, switchPort, cam!.id);
+      await handleConnectCamera(patchPanelId, patchPort, switchId, switchPort, cam!.id, ccResult);
       return;
     }
 
     if (existingPatchEntity?.punto || existingSwitchEntity?.punto) {
       const punto = existingPatchEntity?.punto || existingSwitchEntity?.punto;
-      await handleConnectPuntoRed(patchPanelId, patchPort, switchId, switchPort, punto!.id);
+      await handleConnectPuntoRed(patchPanelId, patchPort, switchId, switchPort, punto!.id, ccResult);
       return;
     }
 
     if (patchMapeo?.dispositivo_codigo) {
       const cam = camaras.find(c => c.codigo === patchMapeo.dispositivo_codigo);
       if (cam) {
-        await handleConnectCamera(patchPanelId, patchPort, switchId, switchPort, cam.id);
+        await handleConnectCamera(patchPanelId, patchPort, switchId, switchPort, cam.id, ccResult);
         return;
       }
       const punto = puntosRed.find(p => p.codigo === patchMapeo.dispositivo_codigo);
       if (punto) {
-        await handleConnectPuntoRed(patchPanelId, patchPort, switchId, switchPort, punto.id);
+        await handleConnectPuntoRed(patchPanelId, patchPort, switchId, switchPort, punto.id, ccResult);
         return;
       }
     }
@@ -2545,9 +2510,9 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
         || puntosRed.find(p => p.codigo === inheritedDeviceCode)?.id;
       if (devId) {
         if (inheritedDeviceType === 'camara') {
-          await handleConnectCamera(patchPanelId, patchPort, switchId, switchPort, devId);
+          await handleConnectCamera(patchPanelId, patchPort, switchId, switchPort, devId, ccResult);
         } else {
-          await handleConnectPuntoRed(patchPanelId, patchPort, switchId, switchPort, devId);
+          await handleConnectPuntoRed(patchPanelId, patchPort, switchId, switchPort, devId, ccResult);
         }
         return;
       }
@@ -5299,6 +5264,7 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
               setSelectedPort(null);
               await loadRackData();
               scheduleCableRecalc();
+              return true;
             }}
             onSelectExistentePunto={async (puntoId) => {
               await handleCreateOrUpdateConnection(
@@ -5313,6 +5279,7 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
               setSelectedPort(null);
               await loadRackData();
               scheduleCableRecalc();
+              return true;
             }}
             onSelectExistenteCamara={async (camaraId) => {
               await handleCreateOrUpdateConnection(
@@ -5326,18 +5293,21 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
               setSelectedPort(null);
               await loadRackData();
               scheduleCableRecalc();
+              return true;
             }}
             onConnectSoloCable={async () => {
-              const { tramoId } = await ensureCrossConnect(assignModal.patchPanelId, assignModal.patchPort, assignModal.switchId, assignModal.switchPort);
-              if (tramoId) {
-                showToast(`Enlace físico creado correctamente`, 'success');
-              } else {
-                showToast('Error al crear el cable físico', 'error');
+              const { tramoId, errorMsg } = await ensureCrossConnect(assignModal.patchPanelId, assignModal.patchPort, assignModal.switchId, assignModal.switchPort);
+              if (!tramoId) {
+                const msg = errorMsg || 'Error al crear el cable físico';
+                showToast(msg, 'error');
+                throw new Error(msg);
               }
+              showToast(`Enlace físico creado correctamente`, 'success');
               setAssignModal(null);
               setSelectedPort(null);
               await loadRackData();
               scheduleCableRecalc();
+              return true;
             }}
             loading={savingAction}
           />
