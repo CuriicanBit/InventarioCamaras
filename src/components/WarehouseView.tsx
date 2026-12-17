@@ -21,6 +21,7 @@ import {
 import { supabase } from '../lib/supabase';
 import { Camara, Equipo, EstadoCicloVida } from '../types/database';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
+import { cleanupDeviceConnectionsOnRetire } from '../utils/dataIntegrity';
 
 interface WarehouseItem {
   id: string;
@@ -147,6 +148,10 @@ export const WarehouseView: React.FC<WarehouseViewProps> = ({
         .eq('id', itemToUpdate.id);
 
       if (error) throw error;
+
+      if (newTargetState !== 'instalado') {
+        await cleanupDeviceConnectionsOnRetire([{ id: itemToUpdate.id, itemType: itemToUpdate.itemType }]);
+      }
 
       // Add to maintenance log
       const logDesc = `[GESTIÓN BODEGA/BAJAS] Estado actualizado de '${itemToUpdate.estado_ciclo_vida}' a '${newTargetState}'. ` +

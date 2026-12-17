@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Archive, AlertCircle, CheckCircle, X, Wrench, Tag, FileText, User } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { EstadoCicloVida } from '../types/database';
+import { cleanupDeviceConnectionsOnRetire } from '../utils/dataIntegrity';
 
 interface DecommissionModalProps {
   isOpen: boolean;
@@ -124,6 +125,11 @@ export const DecommissionModal: React.FC<DecommissionModalProps> = ({
           .eq('id', itemId);
 
         if (eqErr) throw eqErr;
+      }
+
+      // 1b. Limpiar enlaces físicos (tramo_cross_connect, enlaces_switch, tramo_horizontal) y conexiones lógicas
+      if (nuevoEstado !== 'instalado') {
+        await cleanupDeviceConnectionsOnRetire([{ id: itemId, itemType }]);
       }
 
       // 2. Create history record in historial_mantenimiento

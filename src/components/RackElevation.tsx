@@ -44,6 +44,7 @@ import { parsePoePorts, getPoeSelectorMode, POE_ESTANDAR_OPTIONS, getPoeEstandar
 import { MarcaSelect, ModeloSelect, ProveedorSelect } from './catalogs/CatalogSelectors';
 import { DecommissionModal } from './DecommissionModal';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
+import { cleanupDeviceConnectionsOnRetire, purgeDevicesPermanently } from '../utils/dataIntegrity';
 import { RackBodegaDrawer } from './RackBodegaDrawer';
 import { MaintenanceHistory } from './MaintenanceHistory';
 import { SwitchPortsTable } from './SwitchPortsTable';
@@ -491,6 +492,9 @@ export const RackElevation: React.FC<RackElevationProps> = ({
         .single();
 
       if (error) throw error;
+
+      // Liberar todos los enlaces cross-connect, troncales y referencias en dispositivos hacia el equipo retirado
+      await cleanupDeviceConnectionsOnRetire([{ id: equipoId, itemType: 'equipo' }]);
 
       setEquipos(prev => prev.filter(item => item.id !== equipoId));
       setBodegaEquipos(prev => [data, ...prev]);
@@ -1124,16 +1128,15 @@ export const RackElevation: React.FC<RackElevationProps> = ({
   const handleDeleteEquipo = async (id: string) => {
     if (!window.confirm('¿Está seguro de desmontar y eliminar este equipo del rack?')) return;
     try {
-      const { error } = await supabase.from('equipos').delete().eq('id', id);
-      if (error) throw error;
+      await purgeDevicesPermanently([{ id, itemType: 'equipo' }]);
       setEquipos(prev => prev.filter(e => e.id !== id));
       if (selectedEquipo?.id === id) {
         setSelectedEquipo(null);
       }
       showToast('Equipo eliminado del rack');
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error deleting equipment:', err);
-      alert('Error al eliminar equipo');
+      showToast('Error al eliminar equipo: ' + (err?.message || 'Error de base de datos'), 'error');
     }
   };
 

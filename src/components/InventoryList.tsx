@@ -38,6 +38,7 @@ import {
   Info
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { cleanupDeviceConnectionsOnRetire, LifecycleItemRef } from '../utils/dataIntegrity';
 import { 
   Camara, 
   Equipo, 
@@ -639,16 +640,42 @@ export const InventoryList: React.FC<InventoryListProps> = ({
 
       const promises = [];
       if (camIds.length > 0) {
-        promises.push(supabase.from('camaras').update({ estado_ciclo_vida: 'en_bodega' }).in('id', camIds));
+        promises.push(supabase.from('camaras').update({
+          estado_ciclo_vida: 'en_bodega',
+          rack_id: null,
+          patch_panel_id: null,
+          puerto_patch: null,
+          switch_id: null,
+          puerto_switch: null,
+          nvr_id: null,
+          canal_nvr: null,
+        }).in('id', camIds));
       }
       if (eqIds.length > 0) {
-        promises.push(supabase.from('equipos').update({ estado_ciclo_vida: 'en_bodega' }).in('id', eqIds));
+        promises.push(supabase.from('equipos').update({
+          estado_ciclo_vida: 'en_bodega',
+          rack_id: null,
+          posicion_u_inicio: null,
+          posicion_u_fin: null,
+        }).in('id', eqIds));
       }
       if (prIds.length > 0) {
-        promises.push(supabase.from('puntos_red').update({ estado_ciclo_vida: 'en_bodega' }).in('id', prIds));
+        promises.push(supabase.from('puntos_red').update({
+          estado_ciclo_vida: 'en_bodega',
+          rack_id: null,
+          patch_panel_id: null,
+          puerto_patch: null,
+          switch_id: null,
+          puerto_switch_id: null,
+        }).in('id', prIds));
       }
 
       await Promise.all(promises);
+      const refs: LifecycleItemRef[] = selected.map(i => ({
+        id: i.id,
+        itemType: i.sourceType,
+      }));
+      await cleanupDeviceConnectionsOnRetire(refs);
       setSelectedIds([]);
       await loadInventory();
       setToastMessage(`${selected.length} dispositivo(s) movido(s) a Bodega correctamente`);

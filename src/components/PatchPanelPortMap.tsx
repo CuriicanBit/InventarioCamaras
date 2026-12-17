@@ -40,6 +40,7 @@ import { parsePoePorts } from '../utils/poeUtils';
 import { AsociarServicioDialog } from './AsociarServicioDialog';
 import { DeviceBodegaDrawer } from './DeviceBodegaDrawer';
 import { ImportDevicesModal } from './ImportDevicesModal';
+import { deactivatePreviousLogicalConnections } from '../utils/dataIntegrity';
 
 export const formatPoeEstandarShort = (val?: string | null): string => {
   if (!val) return '';
@@ -672,8 +673,23 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
     const swMap: Record<string, MapeoPuertoCompleto> = {};
     const ppMap: Record<string, MapeoPuertoCompleto> = {};
 
-    mapeoPuertos.forEach((m) => {
-      const swEq = equipos.find(e => e.codigo === m.switch_codigo || e.id === m.switch_codigo);
+    mapeoPuertos.forEach((rawM) => {
+      const swEq = rawM.switch_codigo ? equipos.find(e => e.codigo === rawM.switch_codigo || e.id === rawM.switch_codigo) : undefined;
+      const ppEq = rawM.patch_panel_codigo ? equipos.find(e => e.codigo === rawM.patch_panel_codigo || e.id === rawM.patch_panel_codigo) : undefined;
+
+      // Si el mapeo apunta a un switch que ya no existe en este rack (bodega/baja), omitir el extremo del switch fantasma
+      const hasGhostSwitch = Boolean(rawM.switch_codigo && !swEq);
+      const m: MapeoPuertoCompleto = hasGhostSwitch
+        ? {
+            ...rawM,
+            switch_codigo: null,
+            puerto_switch_id: null,
+            switch_puerto_numero: null,
+            tramo_cross_connect_id: null,
+            cross_connect_estado: null,
+          }
+        : rawM;
+
       if (swEq && m.switch_puerto_numero) {
         swMap[makePortKey(swEq.id, m.switch_puerto_numero)] = m;
       }
@@ -681,11 +697,8 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
         swMap[`${m.switch_codigo}:${m.switch_puerto_numero}`] = m;
       }
 
-      if (m.patch_panel_codigo && m.patch_panel_puerto_numero) {
-        const ppEq = equipos.find(e => e.codigo === m.patch_panel_codigo || e.id === m.patch_panel_codigo);
-        if (ppEq) {
-          ppMap[makePortKey(ppEq.id, m.patch_panel_puerto_numero)] = m;
-        }
+      if (m.patch_panel_codigo && m.patch_panel_puerto_numero && ppEq) {
+        ppMap[makePortKey(ppEq.id, m.patch_panel_puerto_numero)] = m;
         ppMap[`${m.patch_panel_codigo}:${m.patch_panel_puerto_numero}`] = m;
       }
     });
@@ -700,9 +713,27 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
     const swMap: Record<string, PortEntity> = {};
 
     // 1. Process v_mapeo_puertos_completo entries
-    mapeoPuertos.forEach((m) => {
-      const swEquipo = equipos.find(e => e.codigo === m.switch_codigo || e.id === m.switch_codigo);
-      const ppEquipo = m.patch_panel_codigo ? equipos.find(e => e.codigo === m.patch_panel_codigo || e.id === m.patch_panel_codigo) : null;
+    mapeoPuertos.forEach((rawM) => {
+      const swEquipo = rawM.switch_codigo ? equipos.find(e => e.codigo === rawM.switch_codigo || e.id === rawM.switch_codigo) : undefined;
+      const ppEquipo = rawM.patch_panel_codigo ? equipos.find(e => e.codigo === rawM.patch_panel_codigo || e.id === rawM.patch_panel_codigo) : null;
+
+      // Si ninguno de los equipos pertenece a este rack, omitir
+      if (!swEquipo && !ppEquipo) return;
+
+      const hasGhostSwitch = Boolean(rawM.switch_codigo && !swEquipo);
+      const m: MapeoPuertoCompleto = hasGhostSwitch
+        ? {
+            ...rawM,
+            switch_codigo: null,
+            puerto_switch_id: null,
+            switch_puerto_numero: null,
+            tramo_cross_connect_id: null,
+            cross_connect_estado: null,
+            estado_visual_puerto: rawM.dispositivo_codigo
+              ? 'ocupado_con_dispositivo'
+              : (rawM.tramo_horizontal_id ? 'enlace_vacio' : 'puerto_libre'),
+          }
+        : rawM;
 
         const isEnlaceVacio = m.estado_visual_puerto === 'enlace_vacio';
         const isOcupado = m.estado_visual_puerto === 'ocupado_con_dispositivo';
@@ -1244,6 +1275,7 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
   ): Promise<boolean> => {
     try {
       setSavingAction(true);
+      await deactivatePreviousLogicalConnections(dispositivoId, rosetaId);
       const { data, error } = await supabase.rpc('rpc_conectar_dispositivo', {
         p_dispositivo_id: dispositivoId,
         p_roseta_id: rosetaId,
@@ -1313,9 +1345,9 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
     patchPort: number,
     switchId: string,
     switchPort: number
-  ): Promise<{ tramoId: string | null; swPortId: string | null; ppPortId: string | null }> => {
+  ): Promise<{ tramoId: string | null; swPortId: string | null; ppPortId: string | null; errorMsg?: string }> => {
     try {
-      // 1. Resolver ID del puerto de switch
+      // 1. Resolver ID del puerto de switch (crear en puertos_switch si faltara)
       let swPortId: string | null = null;
       const swSp = switchPortsOccupation.find(s => s.switch_id === switchId && s.numero_puerto === switchPort);
       if (swSp?.puerto_switch_id) {
@@ -1327,7 +1359,23 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
           .eq('switch_id', switchId)
           .eq('numero_puerto', switchPort)
           .maybeSingle();
-        if (dbSwPort?.id) swPortId = dbSwPort.id;
+        if (dbSwPort?.id) {
+          swPortId = dbSwPort.id;
+        } else {
+          const { data: newSwPort, error: swCreateErr } = await supabase
+            .from('puertos_switch')
+            .insert({
+              switch_id: switchId,
+              numero_puerto: switchPort,
+              tipo_puerto: 'rj45',
+            })
+            .select('id')
+            .single();
+          if (newSwPort?.id) swPortId = newSwPort.id;
+          else if (swCreateErr) {
+            console.error('Error creando puerto en puertos_switch:', swCreateErr);
+          }
+        }
       }
 
       // 2. Resolver ID del puerto de patch panel (crear en puertos_patch_panel si no existe)
@@ -1356,7 +1404,14 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
 
       if (!swPortId || !ppPortId) {
         console.warn('ensureCrossConnect: No se pudo resolver IDs de puertos', { swPortId, ppPortId });
-        return { tramoId: null, swPortId, ppPortId };
+        return {
+          tramoId: null,
+          swPortId,
+          ppPortId,
+          errorMsg: !swPortId
+            ? `El puerto ${switchPort} del switch no existe en puertos_switch.`
+            : `No se pudo crear/resolver el puerto ${patchPort} del patch panel.`
+        };
       }
 
       // 3. Desactivar cualquier enlace previo activo en estos mismos puertos para evitar duplicados
@@ -1380,16 +1435,14 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
       if (tcErr) {
         console.error('Error insertando tramo_cross_connect:', tcErr);
         
-        // Si el error es por duplicado (código 23505), significa que ya existía un cable activo
+        // Si el error es por duplicado (código 23505), limpiar previos y reintentar
         if (tcErr.code === '23505') { 
-          // 1. Desactivamos el cable viejo
           await supabase
             .from('tramo_cross_connect')
             .update({ estado: 'inactivo', fecha_desconexion: new Date().toISOString() })
             .or(`puerto_switch_id.eq.${swPortId},puerto_patch_panel_id.eq.${ppPortId}`)
             .eq('estado', 'activo');
           
-          // 2. Intentamos crear el nuevo cable
           const { data: retryTc, error: retryErr } = await supabase
             .from('tramo_cross_connect')
             .insert({ 
@@ -1401,19 +1454,19 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
             .single();
             
           if (retryErr) {
-            return { tramoId: null, swPortId, ppPortId };
+            return { tramoId: null, swPortId, ppPortId, errorMsg: retryErr.message };
           } else {
             return { tramoId: retryTc?.id || null, swPortId, ppPortId };
           }
         } else {
-          return { tramoId: null, swPortId, ppPortId };
+          return { tramoId: null, swPortId, ppPortId, errorMsg: tcErr.message };
         }
       }
 
       return { tramoId: newTc?.id || null, swPortId, ppPortId };
-    } catch (err) {
+    } catch (err: any) {
       console.error('Exception in ensureCrossConnect:', err);
-      return { tramoId: null, swPortId: null, ppPortId: null };
+      return { tramoId: null, swPortId: null, ppPortId: null, errorMsg: err?.message || String(err) };
     }
   };
 
@@ -2406,9 +2459,9 @@ export const PatchPanelPortMap: React.FC<PatchPanelPortMapProps> = ({
     draggedPuntoRedId?: string
   ) => {
     // 1. Asegurar SIEMPRE el enlace físico primero (crea la línea y limpia fantasmas)
-    const { tramoId } = await ensureCrossConnect(patchPanelId, patchPort, switchId, switchPort);
+    const { tramoId, errorMsg: ccErr } = await ensureCrossConnect(patchPanelId, patchPort, switchId, switchPort);
     if (!tramoId) {
-      showToast('Error de base de datos al intentar crear el cable.', 'error');
+      showToast(ccErr ? `Error al crear el cable: ${ccErr}` : 'Error de base de datos al intentar crear el cable.', 'error');
       return;
     }
 

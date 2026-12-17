@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { ImportDevicesModal } from './ImportDevicesModal';
+import { cleanupDeviceConnectionsOnRetire, LifecycleItemRef } from '../utils/dataIntegrity';
 
 export interface InventarioGlobalItem {
   id: string;
@@ -242,16 +243,43 @@ export const AssetManagement: React.FC<AssetManagementProps> = ({
 
       const updates: PromiseLike<any>[] = [];
       if (camarasIds.length > 0) {
-        updates.push(supabase.from('camaras').update({ estado_ciclo_vida: targetState }).in('id', camarasIds));
+        updates.push(supabase.from('camaras').update({
+          estado_ciclo_vida: targetState,
+          rack_id: null,
+          patch_panel_id: null,
+          puerto_patch: null,
+          switch_id: null,
+          puerto_switch: null,
+          nvr_id: null,
+          canal_nvr: null,
+        }).in('id', camarasIds));
       }
       if (puntosIds.length > 0) {
-        updates.push(supabase.from('puntos_red').update({ estado_ciclo_vida: targetState }).in('id', puntosIds));
+        updates.push(supabase.from('puntos_red').update({
+          estado_ciclo_vida: targetState,
+          rack_id: null,
+          patch_panel_id: null,
+          puerto_patch: null,
+          switch_id: null,
+          puerto_switch_id: null,
+        }).in('id', puntosIds));
       }
       if (equiposIds.length > 0) {
-        updates.push(supabase.from('equipos').update({ estado_ciclo_vida: targetState }).in('id', equiposIds));
+        updates.push(supabase.from('equipos').update({
+          estado_ciclo_vida: targetState,
+          rack_id: null,
+          posicion_u_inicio: null,
+          posicion_u_fin: null,
+        }).in('id', equiposIds));
       }
 
       await Promise.all(updates);
+      const refs: LifecycleItemRef[] = selectedItems.map(i => ({
+        id: i.id,
+        itemType: i.origen === 'camara' ? 'camara' : i.origen === 'punto_red' ? 'punto_red' : 'equipo',
+      }));
+      await cleanupDeviceConnectionsOnRetire(refs);
+
       setActionSuccessMsg(
         `Se han actualizado ${selectedIds.length} activo(s) al estado "${
           targetState === 'en_bodega' ? 'En Bodega' : 'Dado de Baja'
@@ -261,7 +289,7 @@ export const AssetManagement: React.FC<AssetManagementProps> = ({
       await fetchInventory();
     } catch (err: any) {
       console.error('Error al actualizar estado en lote:', err);
-      alert('Hubo un error al actualizar los activos: ' + (err.message || 'Error desconocido'));
+      setErrorMsg('Hubo un error al actualizar los activos: ' + (err.message || 'Error desconocido'));
     }
   };
 
@@ -269,17 +297,42 @@ export const AssetManagement: React.FC<AssetManagementProps> = ({
   const handleSingleUpdateStatus = async (item: InventarioGlobalItem, targetState: string) => {
     try {
       const table = getTableName(item.origen);
+      const payload: Record<string, any> = { estado_ciclo_vida: targetState };
+      if (targetState !== 'instalado') {
+        if (table === 'camaras') {
+          Object.assign(payload, {
+            rack_id: null, patch_panel_id: null, puerto_patch: null,
+            switch_id: null, puerto_switch: null, nvr_id: null, canal_nvr: null,
+          });
+        } else if (table === 'puntos_red') {
+          Object.assign(payload, {
+            rack_id: null, patch_panel_id: null, puerto_patch: null,
+            switch_id: null, puerto_switch_id: null,
+          });
+        } else {
+          Object.assign(payload, {
+            rack_id: null, posicion_u_inicio: null, posicion_u_fin: null,
+          });
+        }
+      }
+
       const { error } = await supabase
         .from(table)
-        .update({ estado_ciclo_vida: targetState })
+        .update(payload)
         .eq('id', item.id);
 
       if (error) throw error;
+      if (targetState !== 'instalado') {
+        await cleanupDeviceConnectionsOnRetire([{
+          id: item.id,
+          itemType: item.origen === 'camara' ? 'camara' : item.origen === 'punto_red' ? 'punto_red' : 'equipo',
+        }]);
+      }
       setActionSuccessMsg(`Activo ${item.codigo} actualizado a "${targetState}".`);
       await fetchInventory();
     } catch (err: any) {
       console.error('Error al actualizar estado individual:', err);
-      alert('Error: ' + (err.message || 'Error al actualizar el activo'));
+      setErrorMsg('Error: ' + (err.message || 'Error al actualizar el activo'));
     }
   };
 

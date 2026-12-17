@@ -474,10 +474,10 @@ export interface RevisionPoeItem {
 export type EstadoVisualPuerto = 'ocupado_con_dispositivo' | 'enlace_vacio' | 'puerto_libre';
 
 export interface MapeoPuertoCompleto {
-  switch_codigo: string;
-  puerto_switch_id: string;
-  switch_puerto_numero: number;
-  switch_puerto_tipo: string;
+  switch_codigo: string | null;
+  puerto_switch_id: string | null;
+  switch_puerto_numero: number | null;
+  switch_puerto_tipo: string | null;
   vlan_id: string | null;
   vlan_nombre: string | null;
   vlan_color: string | null;

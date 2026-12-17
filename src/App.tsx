@@ -19,6 +19,7 @@ import { TopologyView } from './components/TopologyView';
 import { supabase } from './lib/supabase';
 import { Rack, Camara, Equipo, PuntoRed } from './types/database';
 import { AssetManagement } from './components/AssetManagement';
+import { DataIntegrityView } from './components/DataIntegrityView';
 
 export default function App() {
   const [currentView, setCurrentView] = useState<NavView>('explorador');
@@ -486,6 +487,15 @@ export default function App() {
               } catch (err) {
                 console.error('Error opening AP point detail:', err);
               }
+            }}
+          />
+        )}
+
+        {currentView === 'integridad' && (
+          <DataIntegrityView
+            onRepaired={() => {
+              fetchUnassignedCount();
+              fetchWarehouseCount();
             }}
           />
         )}

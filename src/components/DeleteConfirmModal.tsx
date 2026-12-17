@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Trash2, AlertTriangle, AlertCircle, X, ShieldAlert } from 'lucide-react';
-import { supabase } from '../lib/supabase';
+import { Trash2, AlertTriangle, AlertCircle, ShieldAlert } from 'lucide-react';
+import { purgeDevicesPermanently, LifecycleItemRef } from '../utils/dataIntegrity';
 
 export interface DeleteItemInfo {
   id: string;
@@ -54,25 +54,11 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
       setLoading(true);
       setErrorMsg(null);
 
-      const camaraIds = effectiveItems.filter(i => i.itemType === 'camara').map(i => i.id);
-      const equipoIds = effectiveItems.filter(i => i.itemType === 'equipo').map(i => i.id);
-      const puntoIds = effectiveItems.filter(i => i.itemType === 'punto_red').map(i => i.id);
-
-      const promises = [];
-      if (camaraIds.length > 0) {
-        promises.push(supabase.from('camaras').delete().in('id', camaraIds));
-      }
-      if (equipoIds.length > 0) {
-        promises.push(supabase.from('equipos').delete().in('id', equipoIds));
-      }
-      if (puntoIds.length > 0) {
-        promises.push(supabase.from('puntos_red').delete().in('id', puntoIds));
-      }
-
-      const results = await Promise.all(promises);
-      for (const res of results) {
-        if (res.error) throw res.error;
-      }
+      const refs: LifecycleItemRef[] = effectiveItems.map(i => ({
+        id: i.id,
+        itemType: i.itemType,
+      }));
+      await purgeDevicesPermanently(refs);
 
       onSuccess();
       onClose();

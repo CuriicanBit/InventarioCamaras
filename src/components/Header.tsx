@@ -17,7 +17,8 @@ import {
   BarChart3,
   Network,
   Cable,
-  Box
+  Box,
+  ShieldCheck
 } from 'lucide-react';
 import { NodoUALogo } from './NodoUALogo';
 
@@ -38,7 +39,8 @@ export type NavView =
   | 'bodega_bajas'
   | 'sin_asignar'
   | 'catalogos'
-  | 'activos';
+  | 'activos'
+  | 'integridad';
 
 interface HeaderProps {
   currentView: NavView;
@@ -121,6 +123,7 @@ export const Header: React.FC<HeaderProps> = ({
       badgeColor: 'blue' 
     },
     { id: 'catalogos', label: 'Catálogos', icon: <Tag className="w-3.5 h-3.5" /> },
+    { id: 'integridad', label: 'Integridad BD', icon: <ShieldCheck className="w-3.5 h-3.5" /> },
   ];
 
   // Number of horizontal quick shortcuts based on available header width
@@ -160,6 +163,7 @@ export const Header: React.FC<HeaderProps> = ({
       case 'catalogos': return 'Gestor de Catálogos (Marcas, Modelos y Proveedores)';
       case 'topologia': return 'Topología de Red (Enlaces Troncales y Conmutación)';
       case 'activos': return 'Gestión de Activos (Limbo, Bodega y Dados de Baja)';
+      case 'integridad': return 'Auditoría y Reparación de Integridad de Base de Datos';
       default: return 'NodoUA · Sistema de Planta Física e Infraestructura';
     }
   };
@@ -252,7 +256,7 @@ export const Header: React.FC<HeaderProps> = ({
                 Módulos de Sistema
               </span>
               <span className="text-[10px] font-mono text-slate-400">
-                12 Vistas disponibles
+                {navItems.length} Vistas disponibles
               </span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
